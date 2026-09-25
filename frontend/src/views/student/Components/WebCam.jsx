@@ -79,26 +79,27 @@ export default function Home({ updateCheatingLog }) {
             lastAlertRef.current.prohibited = now;
             updateCheatingLog((prevLog) => ({
               ...prevLog,
-            prohibitedObjectCount: prevLog.prohibitedObjectCount + 1,
+              prohibitedObjectCount: prevLog.prohibitedObjectCount + 1,
             }));
             toast.error('Prohibited Object Detected! Action recorded.', { autoClose: 3000, toastId: 'book' });
           }
         }
-
         if (element.class === 'person') {
           person_count++;
-          if (person_count > 1) {
-            if (now - lastAlertRef.current.multipleFaces > 10000) {
-              lastAlertRef.current.multipleFaces = now;
-              updateCheatingLog((prevLog) => ({
-                ...prevLog,
-                multipleFaceCount: prevLog.multipleFaceCount + 1,
-              }));
-              toast.error('Multiple Faces Detected! Action recorded.', { autoClose: 3000, toastId: 'multiface' });
-            }
-          }
         }
       });
+
+      // ✅ Check AFTER forEach so all persons are counted first
+      if (person_count > 1) {
+        if (now - lastAlertRef.current.multipleFaces > 10000) {
+          lastAlertRef.current.multipleFaces = now;
+          updateCheatingLog((prevLog) => ({
+            ...prevLog,
+            multipleFaceCount: prevLog.multipleFaceCount + 1,
+          }));
+          toast.error(`Multiple People Detected (${person_count} persons)! Action recorded.`, { autoClose: 3000, toastId: 'multiface' });
+        }
+      }
     }
   };
 

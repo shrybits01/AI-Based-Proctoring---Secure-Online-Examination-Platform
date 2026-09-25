@@ -8,6 +8,7 @@ const NumberOfQuestions = ({
   examDurationInSeconds,
   initialSeconds,        // restored remaining time from checkpoint (0 = fresh start)
   onTimerTick,           // (remainingSeconds) => void — updates parent ref every second
+  isTimerPaused,         // true while QR/Third-Eye dialog is open — freezes countdown
   currentQuestionIndex,
   setCurrentQuestionIndex,
   questionStatus,
@@ -32,11 +33,12 @@ const NumberOfQuestions = ({
     }
   }, [examDurationInSeconds, initialSeconds]);
 
-  // Tick every second
+  // Tick every second — pause while Third Eye QR dialog is open
   useEffect(() => {
     if (!examDurationInSeconds) return;
 
     const interval = setInterval(() => {
+      if (isTimerPaused) return; // ⏸ freeze while QR scan pending
       setTimer((prev) => {
         const next = prev <= 1 ? 0 : prev - 1;
         if (onTimerTick) onTimerTick(next);   // let TestPage always know latest value
@@ -49,7 +51,7 @@ const NumberOfQuestions = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [examDurationInSeconds, initialSeconds]);
+  }, [examDurationInSeconds, initialSeconds, isTimerPaused]);
 
   const formatTime = (seconds) => {
     const minutes = Math.floor(seconds / 60);

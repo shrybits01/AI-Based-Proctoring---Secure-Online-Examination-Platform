@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Box, Typography, Button, Select, MenuItem, Grid, InputAdornment, LinearProgress } from '@mui/material';
+import { Box, Typography, Button, Select, Grid, InputAdornment, LinearProgress } from '@mui/material';
 import { IconUser, IconMail, IconLock, IconId, IconDeviceMobile, IconKey, IconEye, IconEyeOff } from '@tabler/icons-react';
 
 import CustomTextField from '../../../components/forms/theme-elements/CustomTextField';
 import { Stack } from '@mui/system';
 import { useSendMobileOtpMutation, useVerifyMobileOtpMutation } from '../../../slices/usersApiSlice';
 import { toast } from 'react-toastify';
+import axios from "axios";
 
 const getStrength = (pw) => {
   let score = 0;
@@ -18,6 +19,7 @@ const getStrength = (pw) => {
 const strengthLabel = ['', 'Weak', 'Fair', 'Good', 'Strong'];
 const strengthColor = ['', '#ef4444', '#f59e0b', '#00b894', '#6C63FF'];
 
+
 const AuthRegister = ({ formik, title, subtitle, subtext }) => {
   const { values, errors, touched, handleBlur, handleChange, handleSubmit } = formik;
 
@@ -29,6 +31,8 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
   const [isMobileVerified, setIsMobileVerified] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [preview, setPreview] = useState("");
 
   const strength = getStrength(values.password || '');
 
@@ -73,6 +77,47 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
 
       <Box component="form" onSubmit={handleSubmit}>
         <Grid container spacing={2} mb={3}>
+         <Grid item xs={12}>
+  <Typography
+    variant="subtitle1"
+    fontWeight={600}
+    component="label"
+    mb="5px"
+    display="block"
+  >
+    Profile Picture
+  </Typography>
+
+  <input
+    type="file"
+    accept="image/*"
+    onChange={(e) => {
+      const file = e.target.files[0];
+
+      if (file) {
+        setSelectedFile(file);
+        setPreview(URL.createObjectURL(file));
+      }
+    }}
+  />
+
+  {preview && (
+    <Box mt={2}>
+      <img
+        src={preview}
+        alt="preview"
+        width="120"
+        height="120"
+        style={{
+          borderRadius: "50%",
+          objectFit: "cover",
+          border: "2px solid #6C63FF",
+        }}
+      />
+    </Box>
+  )}
+</Grid>
+
           {/* Name Field */}
           <Grid item xs={12} sm={6}>
             <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="name" mb="5px" display="block">
@@ -225,15 +270,22 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
               id="role"
               name="role"
               required
-              displayEmpty
+              native
               value={values.role}
               onChange={handleChange}
               onBlur={handleBlur}
               error={!!(touched.role && errors.role)}
               fullWidth
+              sx={{
+                color: '#fff',
+                '& option': {
+                  color: '#000',
+                  background: '#fff',
+                }
+              }}
             >
-              <MenuItem value="student">Student</MenuItem>
-              <MenuItem value="teacher">Teacher</MenuItem>
+              <option value="student">Student</option>
+              <option value="teacher">Teacher</option>
             </Select>
           </Grid>
 
@@ -246,17 +298,24 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
               id="gender"
               name="gender"
               required
-              displayEmpty
+              native
               value={values.gender}
               onChange={handleChange}
               onBlur={handleBlur}
               error={!!(touched.gender && errors.gender)}
               fullWidth
+              sx={{
+                color: '#fff',
+                '& option': {
+                  color: '#000',
+                  background: '#fff',
+                }
+              }}
             >
-              <MenuItem value="" disabled>Select Gender</MenuItem>
-              <MenuItem value="male">Male</MenuItem>
-              <MenuItem value="female">Female</MenuItem>
-              <MenuItem value="other">Other</MenuItem>
+              <option value="" disabled>Select Gender</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="other">Other</option>
             </Select>
             {touched.gender && errors.gender && (
               <Typography variant="caption" sx={{ color: 'rgba(255,100,100,0.9)', mt: 0.5, display: 'block', ml: 1.5 }}>

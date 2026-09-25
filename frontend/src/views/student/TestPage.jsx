@@ -507,6 +507,7 @@ const TestPage = () => {
                       submitTest={handleTestSubmission}
                       examDurationInSeconds={examDurationInSeconds}
                       initialSeconds={savedRemainingSeconds}
+                      isTimerPaused={showQrDialog}
                       onTimerTick={(secs) => { liveRemainingSecondsRef.current = secs; }}
                       currentQuestionIndex={currentQuestionIndex}
                       setCurrentQuestionIndex={setCurrentQuestionIndex}

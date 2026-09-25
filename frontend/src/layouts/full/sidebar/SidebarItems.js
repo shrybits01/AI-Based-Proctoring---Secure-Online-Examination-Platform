@@ -1,18 +1,31 @@
 import React from 'react';
 import Menuitems from './MenuItems';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { Box, List } from '@mui/material';
 import NavItem from './NavItem';
 import NavGroup from './NavGroup/NavGroup';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
+import { logout } from '../../../slices/authSlice';
+import { useLogoutMutation } from '../../../slices/usersApiSlice';
 
 const SidebarItems = () => {
   const { userInfo } = useSelector((state) => state.auth);
   const { pathname } = useLocation();
   const pathDirect = pathname;
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const [logoutApiCall] = useLogoutMutation();
 
   // Normalize role and add a fallback to prevent errors
   const userRole = userInfo?.role?.toLowerCase();
+
+  const handleLogout = async () => {
+    try {
+      await logoutApiCall().unwrap();
+    } catch (err) { /* silent */ }
+    dispatch(logout());
+    navigate('/auth/login');
+  };
 
   return (
     <Box sx={{ px: 3 }}>
@@ -27,10 +40,10 @@ const SidebarItems = () => {
             return null;
           }
 
-          // 2. FILTER FOR TEACHERS: Hide student-specific tools
+          // 2. FILTER FOR TEACHERS: Hide student-only items
           if (
             userRole === 'teacher' &&
-            ['Exams', 'My Results'].includes(item.title)
+            ['Exams', 'My Results', 'My Profile', 'Logout', 'Support', 'Leaderboard'].includes(item.title)
           ) {
             return null;
           }
@@ -48,8 +61,18 @@ const SidebarItems = () => {
 
             return <NavGroup item={item} key={item.subheader} />;
 
+          } else if (item.isLogout) {
+            // 4. HANDLE LOGOUT ITEM — render as a clickable NavItem with custom onClick
+            return (
+              <NavItem
+                item={{ ...item, href: undefined }}
+                key={item.id}
+                pathDirect={pathDirect}
+                onClick={handleLogout}
+              />
+            );
           } else {
-            // 4. RENDER REMAINING ITEMS
+            // 5. RENDER REMAINING ITEMS
             return <NavItem item={item} key={item.id} pathDirect={pathDirect} />;
           }
         })}

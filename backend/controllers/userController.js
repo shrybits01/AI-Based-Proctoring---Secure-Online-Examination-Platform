@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import asyncHandler from "../middleware/asyncHandler.js";
+import cloudinary from "../config/cloudinary.js";
 
 /* ─── Nodemailer transport ────────────────────────────────────────────── */
 const transporter = nodemailer.createTransport({
@@ -152,6 +153,32 @@ export const loginUser = asyncHandler(async (req, res) => {
     message: "Login successful",
   });
 });
+
+//Adding Profile Pic:
+export const uploadProfilePicture = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        message: "Please select an image",
+      });
+    }
+
+    const fileStr =
+      `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+
+    const result = await cloudinary.uploader.upload(fileStr, {
+      folder: "procto-ai-profile-pictures",
+    });
+
+    res.status(200).json({
+      imageUrl: result.secure_url,
+    });
+  } catch (error) {
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+};
 
 // LOGOUT
 export const logoutUser = asyncHandler(async (req, res) => {

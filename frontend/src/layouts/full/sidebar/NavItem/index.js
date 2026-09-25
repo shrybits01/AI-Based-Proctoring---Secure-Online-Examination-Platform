@@ -41,8 +41,8 @@ const NavItem = ({ item, level, pathDirect, onClick }) => {
     <List component="li" disablePadding key={item.id}>
       <ListItemStyled
         button
-        component={item.external ? 'a' : NavLink}
-        to={item.href}
+        component={item.href ? (item.external ? 'a' : NavLink) : 'div'}
+        to={item.href || undefined}
         href={item.external ? item.href : ''}
         disabled={item.disabled}
         selected={pathDirect === item.href}

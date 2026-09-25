@@ -20,6 +20,7 @@
     "@testing-library/react": "14.0.0",
     "@testing-library/user-event": "14.4.3",
     "apexcharts": "3.41.0",
+    "axios": "^1.18.0",
     "chance": "1.1.11",
     "formik": "^2.4.4",
     "html2canvas": "^1.4.1",

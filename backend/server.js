@@ -15,6 +15,7 @@ import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
 // Connect to the database
 connectDB();
+//console.log("CHECK:", process.env.MONGO_URL);
 
 const app = express();
 

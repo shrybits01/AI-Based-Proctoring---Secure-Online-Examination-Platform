@@ -130,6 +130,17 @@ const AddQuestionForm = () => {
       return;
     }
 
+    // ✅ Enforce question limit
+    const limit = selectedExam?.numberOfQuestions;
+    if (limit && questions.length >= limit) {
+      swal(
+        'Question Limit Reached',
+        `This exam allows a maximum of ${limit} question${limit > 1 ? 's' : ''}. You have already added ${questions.length}/${limit}. No more questions can be added.`,
+        'warning'
+      );
+      return;
+    }
+
     if (newQuestion.trim() === '') {
       swal('', 'Please fill out the question.', 'error');
       return;

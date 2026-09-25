@@ -44,6 +44,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    profilePic: {
+    type: String,
+    default: "",
+    },
     isMobileVerified: {
       type: Boolean,
       default: false,

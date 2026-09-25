@@ -7,6 +7,8 @@ import {
   IconReportAnalytics,
   IconLifebuoy,
   IconTrophy,
+  IconUser,
+  IconLogout,
 } from '@tabler/icons-react';
 
 import { uniqueId } from 'lodash';
@@ -49,6 +51,19 @@ const Menuitems = [
     title: 'Support',
     icon: IconLifebuoy,
     href: '/support',
+  },
+  {
+    id: uniqueId(),
+    title: 'My Profile',
+    icon: IconUser,
+    href: '/user/profile',
+  },
+  {
+    id: uniqueId(),
+    title: 'Logout',
+    icon: IconLogout,
+    href: '/logout',
+    isLogout: true,
   },
   {
     navlabel: true,

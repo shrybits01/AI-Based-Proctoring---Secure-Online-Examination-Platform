@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import React, { useState } from 'react';
 import {
   Box,
@@ -37,6 +38,7 @@ const timeAgo = (dateStr) => {
 };
 
 const Header = (props) => {
+  const navigate = useNavigate();
   const { userInfo } = useSelector((state) => state.auth);
 
   const [anchorEl, setAnchorEl] = useState(null);
@@ -178,7 +180,10 @@ const Header = (props) => {
             notifications.map((item) => (
               <MenuItem
                 key={item._id}
-                onClick={handleBellClose}
+                onClick={() => {
+                  handleBellClose();
+                  navigate('/exam');
+                }}
                 sx={{
                   py: 1.5,
                   gap: 1.5,

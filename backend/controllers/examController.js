@@ -214,8 +214,8 @@ export const getAllExams = asyncHandler(async (req, res) => {
     }
 
     const filteredExams = exams.filter((e) => {
-      if (!e.allowedUsers || e.allowedUsers.length === 0) return true;
-      return e.allowedUsers.includes(student.email) || e.allowedUsers.includes(student.name);
+      if (!e.allowedUsers || e.allowedUsers.length === 0 || e.allowedUsers.includes('all') || e.allowedUsers.includes('ALL')) return true;
+      return e.allowedUsers.includes(student.email) || e.allowedUsers.includes(student.name) || e.allowedUsers.includes(student._id ? student._id.toString() : '');
     });
     return res.status(200).json({ exams: filteredExams });
   }
@@ -241,9 +241,9 @@ export const getQuestions = asyncHandler(async (req, res) => {
   let activeQuestions = exam.questions || [];
 
   if (req.user.role === "student") {
-    if (exam.allowedUsers && exam.allowedUsers.length > 0) {
+    if (exam.allowedUsers && exam.allowedUsers.length > 0 && !exam.allowedUsers.includes('all') && !exam.allowedUsers.includes('ALL')) {
       const student = await User.findById(req.user.id).lean();
-      if (!student || (!exam.allowedUsers.includes(student.email) && !exam.allowedUsers.includes(student.name))) {
+      if (!student || (!exam.allowedUsers.includes(student.email) && !exam.allowedUsers.includes(student.name) && !exam.allowedUsers.includes(student._id ? student._id.toString() : ''))) {
         res.status(403);
         throw new Error("You are not authorized to take this exam");
       }
@@ -637,6 +637,12 @@ export const createQuestion = asyncHandler(async (req, res) => {
     throw new Error("Exam not found");
   }
 
+  const limit = exam.totalQuestions;
+  if (Number.isFinite(limit) && limit > 0 && exam.questions.length >= limit) {
+    res.status(400);
+    throw new Error(`Exam question limit of ${limit} has been reached. Increase the limit in exam settings to add more.`);
+  }
+
   exam.questions.push({ question, type: type || 'objective', correctAnswerText, options: type === 'subjective' ? [] : options });
   const savedExam = await exam.save();
   const added = savedExam.questions[savedExam.questions.length - 1];
@@ -682,15 +688,39 @@ export const submitExam = asyncHandler(async (req, res) => {
 
   // ── SERVER-SIDE SCORE CALCULATION & AI GRADING ─────────────────────────
   let serverScore = 0;
+  let correctCount = 0;
+  let incorrectCount = 0;
+  let unattemptedCount = 0;
+
   for (let index = 0; index < activeQuestions.length; index++) {
     const question = activeQuestions[index];
-    const studentAnswer = answers.find(a => a.questionIndex === index);
-    if (!studentAnswer) continue;
+    // Find answer by matching questionId first, then falling back to questionIndex
+    const studentAnswer = answers.find(a => 
+      (a.questionId && question._id && a.questionId.toString() === question._id.toString()) ||
+      a.questionIndex === index
+    );
+
+    if (!studentAnswer) {
+      unattemptedCount++;
+      continue;
+    }
+
+    if (!studentAnswer.questionId && question._id) {
+      studentAnswer.questionId = question._id;
+    }
 
     if (question.type === 'subjective') {
       const ansText = (studentAnswer.answerText || '').trim();
       const correctText = (question.correctAnswerText || '').trim();
-      
+      const isAttempted = ansText.length > 0;
+      studentAnswer.isAttempted = isAttempted;
+
+      if (!isAttempted) {
+        studentAnswer.isCorrect = false;
+        unattemptedCount++;
+        continue;
+      }
+
       let isCorrect = ansText.toLowerCase() === correctText.toLowerCase();
 
       // AI Subjective Grader Fallback
@@ -713,17 +743,39 @@ export const submitExam = asyncHandler(async (req, res) => {
         }
       }
       
-      studentAnswer.isCorrect = isCorrect; // Enforce correct flag
-      if (isCorrect) serverScore++;
-    } else {
-      const correctOption = question.options.find(opt => opt.isCorrect);
-      const isCorrect = correctOption && correctOption._id.toString() === studentAnswer.selectedOptionId?.toString();
-      
-      studentAnswer.isCorrect = !!isCorrect; // Enforce correct flag
+      studentAnswer.isCorrect = isCorrect;
       if (isCorrect) {
         serverScore++;
-      } else if (exam.allowNegativeMarking) {
-        serverScore -= (exam.negativeMarks || 1);
+        correctCount++;
+      } else {
+        incorrectCount++;
+        if (exam.allowNegativeMarking) {
+          serverScore -= (exam.negativeMarks || 1);
+        }
+      }
+    } else {
+      const selectedOptionIdStr = studentAnswer.selectedOptionId ? studentAnswer.selectedOptionId.toString() : '';
+      const isAttempted = selectedOptionIdStr.length > 0;
+      studentAnswer.isAttempted = isAttempted;
+
+      if (!isAttempted) {
+        studentAnswer.isCorrect = false;
+        unattemptedCount++;
+        continue;
+      }
+
+      const correctOption = question.options.find(opt => opt.isCorrect === true || opt.isCorrect === 'true');
+      const isCorrect = correctOption && correctOption._id.toString() === selectedOptionIdStr;
+      
+      studentAnswer.isCorrect = !!isCorrect;
+      if (isCorrect) {
+        serverScore++;
+        correctCount++;
+      } else {
+        incorrectCount++;
+        if (exam.allowNegativeMarking) {
+          serverScore -= (exam.negativeMarks || 1);
+        }
       }
     }
   }
@@ -766,6 +818,10 @@ export const submitExam = asyncHandler(async (req, res) => {
   res.status(201).json({
     message: "Exam submitted successfully",
     submission: populatedSubmission,
+    correctAnswersCount: correctCount,
+    incorrectAnswersCount: incorrectCount,
+    unattemptedCount: unattemptedCount,
+    score: finalScore,
   });
 });
 

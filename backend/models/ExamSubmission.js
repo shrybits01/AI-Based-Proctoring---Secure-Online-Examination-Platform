@@ -1,6 +1,13 @@
 import mongoose from "mongoose";
 
 const answerSchema = new mongoose.Schema({
+  questionId: {
+    type: mongoose.Schema.Types.ObjectId,
+  },
+  isAttempted: {
+    type: Boolean,
+    default: false,
+  },
   questionIndex: {
     type: Number,
     required: true,

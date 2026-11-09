@@ -24,6 +24,7 @@ const Menuitems = [
     icon: IconLayoutDashboard,
     href: '/dashboard',
   },
+  // ─── Student Section ─────────────────────────────────
   {
     navlabel: true,
     subheader: 'Student',
@@ -57,6 +58,7 @@ const Menuitems = [
     title: 'My Profile',
     icon: IconUser,
     href: '/user/profile',
+    // shown for students (and teachers via their own copy below)
   },
   {
     id: uniqueId(),
@@ -65,6 +67,7 @@ const Menuitems = [
     href: '/logout',
     isLogout: true,
   },
+  // ─── Teacher Section ─────────────────────────────────
   {
     navlabel: true,
     subheader: 'Teacher',
@@ -86,6 +89,22 @@ const Menuitems = [
     title: 'Exam Logs',
     icon: IconReportAnalytics,
     href: '/exam-log',
+  },
+  // Teacher also needs profile & logout
+  {
+    id: uniqueId(),
+    title: 'My Profile',
+    icon: IconUser,
+    href: '/user/profile',
+    teacherOnly: true,
+  },
+  {
+    id: uniqueId(),
+    title: 'Logout',
+    icon: IconLogout,
+    href: '/logout',
+    isLogout: true,
+    teacherOnly: true,
   },
 ];
 

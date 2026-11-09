@@ -23,6 +23,12 @@ export const userApiSlice = apiSlice.injectEndpoints({
         method: 'POST',
       }),
     }),
+    getAllStudents: builder.query({
+      query: () => ({
+        url: `${USERS_URL}/students`,
+        method: 'GET',
+      }),
+    }),
     updateUser: builder.mutation({
       query: (data) => ({
         url: `${USERS_URL}/profile`,
@@ -74,6 +80,7 @@ export const {
   useLogoutMutation,
   useRegisterMutation,
   useUpdateUserMutation,
+  useGetAllStudentsQuery,
   useForgotPasswordMutation,
   useVerifyOtpMutation,
   useResetPasswordMutation,

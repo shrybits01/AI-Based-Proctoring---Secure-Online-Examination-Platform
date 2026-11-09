@@ -32,7 +32,12 @@ const SidebarItems = () => {
       <List sx={{ pt: 0 }} className="sidebarNav">
         {Menuitems.map((item) => {
 
-          // 1. FILTER FOR STUDENTS: Hide teacher-specific tools
+          // 1. FILTER: Items marked teacherOnly are ONLY for teachers
+          if (item.teacherOnly && userRole !== 'teacher') {
+            return null;
+          }
+
+          // 2. FILTER FOR STUDENTS: Hide teacher-specific tools
           if (
             userRole === 'student' &&
             ['Create Exam', 'Add Questions', 'Exam Logs'].includes(item.title)
@@ -40,15 +45,17 @@ const SidebarItems = () => {
             return null;
           }
 
-          // 2. FILTER FOR TEACHERS: Hide student-only items
+          // 3. FILTER FOR TEACHERS: Hide student-only items
+          //    (My Profile & Logout in Student section are excluded; teachers get their own copies via teacherOnly)
           if (
             userRole === 'teacher' &&
+            !item.teacherOnly &&
             ['Exams', 'My Results', 'My Profile', 'Logout', 'Support', 'Leaderboard'].includes(item.title)
           ) {
             return null;
           }
 
-          // 3. HANDLE SUBHEADERS
+          // 4. HANDLE SUBHEADERS
           if (item.subheader) {
             // Hide "Teacher" header for students
             if (userRole === 'student' && item.subheader === 'Teacher') {
@@ -62,7 +69,7 @@ const SidebarItems = () => {
             return <NavGroup item={item} key={item.subheader} />;
 
           } else if (item.isLogout) {
-            // 4. HANDLE LOGOUT ITEM — render as a clickable NavItem with custom onClick
+            // 5. HANDLE LOGOUT ITEM — render as a clickable NavItem with custom onClick
             return (
               <NavItem
                 item={{ ...item, href: undefined }}
@@ -72,7 +79,7 @@ const SidebarItems = () => {
               />
             );
           } else {
-            // 5. RENDER REMAINING ITEMS
+            // 6. RENDER REMAINING ITEMS
             return <NavItem item={item} key={item.id} pathDirect={pathDirect} />;
           }
         })}

@@ -45,6 +45,7 @@ const CreateExamPage = () => {
     allowNegativeMarking: false,
     negativeMarks: 1,
     description: '',
+    studentAccess: 'all',
     allowedUsers: '',
   };
 
@@ -59,10 +60,20 @@ const CreateExamPage = () => {
   const [createExam] = useCreateExamMutation();
 
   const handleSubmit = async (values) => {
+    const payload = {
+      ...values,
+      allowedUsers: values.studentAccess === 'all' ? '' : values.allowedUsers,
+    };
+    delete payload.studentAccess;
+
     try {
-      await createExam(values).unwrap();
+      await createExam(payload).unwrap();
       toast.success('Exam Created successfully');
-      formik.resetForm();
+      formik.resetForm({
+        values: {
+          ...initialExamValues,
+        },
+      });
     } catch (err) {
       toast.error(err?.data?.message || err.error);
     }

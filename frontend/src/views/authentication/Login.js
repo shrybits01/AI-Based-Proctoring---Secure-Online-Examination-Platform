@@ -38,7 +38,7 @@ const Login = () => {
 
   const handleSubmit = async ({ email, password }) => {
     try {
-      const res = await login({ email, password }).unwrap();
+      const res = await login({ email: email ? email.trim() : String(), password }).unwrap();
       dispatch(setCredentials({ ...res }));
       formik.resetForm();
       const redir = JSON.parse(localStorage.getItem('redirectLocation'));

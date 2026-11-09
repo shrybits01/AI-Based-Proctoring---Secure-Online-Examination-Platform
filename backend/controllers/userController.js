@@ -25,30 +25,37 @@ export const registerUser = asyncHandler(async (req, res) => {
     throw new Error("Please fill in all required fields");
   }
 
-  const otpRecord = await MobileOtp.findOne({ mobileNumber, verified: true }).lean();
+  const cleanEmail = email.toString().trim();
+  const cleanMobile = mobileNumber.toString().trim();
+  const cleanName = name.toString().trim();
+
+  const otpRecord = await MobileOtp.findOne({ mobileNumber: cleanMobile, verified: true }).lean();
   if (!otpRecord) {
     res.status(400);
     throw new Error("Please verify your mobile number first");
   }
 
-  const userExists = await User.findOne({ email }).lean();
+  const escapedEmail = cleanEmail.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+  const userExists = await User.findOne({
+    email: { $regex: new RegExp('^' + escapedEmail + '$', 'i') },
+  }).lean();
   if (userExists) {
     res.status(400);
-    throw new Error("User already exists");
+    throw new Error("User already exists with this email");
   }
 
   const salt = await bcrypt.genSalt(10);
-  const hashedPassword = await bcrypt.hash(password, salt);
+  const hashedPassword = await bcrypt.hash(password.toString(), salt);
 
   const user = await User.create({
-    name,
-    email,
+    name: cleanName,
+    email: cleanEmail,
     password: hashedPassword,
     role,
     gender,
-    universityId: role === 'student' ? universityId : null,
-    teacherId: role === 'teacher' ? teacherId : null,
-    mobileNumber: mobileNumber,
+    universityId: role === 'student' ? (universityId ? universityId.toString().trim() : null) : null,
+    teacherId: role === 'teacher' ? (teacherId ? teacherId.toString().trim() : null) : null,
+    mobileNumber: cleanMobile,
     isMobileVerified: true,
   });
 
@@ -121,15 +128,35 @@ export const loginUser = asyncHandler(async (req, res) => {
     throw new Error("Please provide email/username and password");
   }
 
+  const cleanIdentifier = email.toString().trim();
+  const cleanPassword = password.toString();
+
+  const escaped = cleanIdentifier.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+  const caseInsensitiveRegex = new RegExp('^' + escaped + '$', 'i');
+
+  // Flexible lookup: checks email, name, student UID (universityId), teacher ID, and mobileNumber
   const user = await User.findOne({
-    $or: [{ email: email }, { name: email }]
+    $or: [
+      { email: caseInsensitiveRegex },
+      { name: caseInsensitiveRegex },
+      { universityId: caseInsensitiveRegex },
+      { teacherId: caseInsensitiveRegex },
+      { mobileNumber: cleanIdentifier },
+    ],
   });
+
   if (!user) {
     res.status(400);
     throw new Error("Invalid username/email or password");
   }
 
-  const isMatch = await bcrypt.compare(password, user.password);
+  // Compare password with database hash
+  let isMatch = await bcrypt.compare(cleanPassword, user.password);
+  // Also check trimmed password in case accidental trailing space was included
+  if (!isMatch && cleanPassword.trim() !== cleanPassword) {
+    isMatch = await bcrypt.compare(cleanPassword.trim(), user.password);
+  }
+
   if (!isMatch) {
     res.status(400);
     throw new Error("Invalid username/email or password");
@@ -193,8 +220,18 @@ export const forgotPassword = asyncHandler(async (req, res) => {
     throw new Error("Email or Mobile Number is required");
   }
 
+  const cleanId = identifier.toString().trim();
+  const escaped = cleanId.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+  const caseInsensitiveRegex = new RegExp('^' + escaped + '$', 'i');
+
   const user = await User.findOne({
-    $or: [{ email: identifier }, { mobileNumber: identifier }]
+    $or: [
+      { email: caseInsensitiveRegex },
+      { mobileNumber: cleanId },
+      { universityId: caseInsensitiveRegex },
+      { teacherId: caseInsensitiveRegex },
+      { name: caseInsensitiveRegex },
+    ],
   });
 
   if (!user) {
@@ -208,38 +245,36 @@ export const forgotPassword = asyncHandler(async (req, res) => {
   user.resetOtpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
   await user.save();
 
-  if (identifier.includes("@")) {
+  if (user.email && user.email.includes("@")) {
     try {
       await transporter.sendMail({
-        from: `"SAAN AI" <${process.env.EMAIL_USER}>`,
+        from: '"SAAN AI" <' + process.env.EMAIL_USER + '>',
         to: user.email,
         subject: "SAAN AI — Your Password Reset OTP",
-        html: `
-          <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;border-radius:12px;background:#f8f6ff;border:1px solid #ede9fe">
-            <h2 style="color:#6c63ff;margin-bottom:4px">SAAN AI</h2>
-            <p style="color:#555;margin-bottom:24px">Password Reset Request</p>
-            <p style="color:#333">Hi <strong>${user.name}</strong>,</p>
-            <p style="color:#333">Use the OTP below to reset your password. It expires in <strong>10 minutes</strong>.</p>
-            <div style="text-align:center;margin:32px 0">
-              <span style="display:inline-block;letter-spacing:12px;font-size:40px;font-weight:800;color:#6c63ff;background:#ede9fe;padding:16px 28px;border-radius:12px">${otp}</span>
-            </div>
-            <p style="color:#888;font-size:13px">If you didn't request this, you can safely ignore this message.</p>
-          </div>
-        `,
+        html: '<div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;border-radius:12px;background:#f8f6ff;border:1px solid #ede9fe">' +
+          '<h2 style="color:#6c63ff;margin-bottom:4px">SAAN AI</h2>' +
+          '<p style="color:#555;margin-bottom:24px">Password Reset Request</p>' +
+          '<p style="color:#333">Hi <strong>' + user.name + '</strong>,</p>' +
+          '<p style="color:#333">Use the OTP below to reset your password. It expires in <strong>10 minutes</strong>.</p>' +
+          '<div style="text-align:center;margin:32px 0">' +
+          '<span style="display:inline-block;letter-spacing:12px;font-size:40px;font-weight:800;color:#6c63ff;background:#ede9fe;padding:16px 28px;border-radius:12px">' + otp + '</span>' +
+          '</div>' +
+          '<p style="color:#888;font-size:13px">If you didn\'t request this, you can safely ignore this message.</p>' +
+          '</div>',
+      });
+      return res.status(200).json({
+        message: "If that account is registered, you will receive an OTP shortly.",
       });
     } catch (mailError) {
       console.log("Mail is not configured properly, falling back to mock UI display.", mailError.message);
       return res.status(200).json({
-        message: `Mail not configured. (Mock OTP: ${otp})`,
+        message: "OTP sent! (Mock OTP: " + otp + ")",
       });
     }
-    return res.status(200).json({
-      message: "If that account is registered, you will receive an OTP shortly.",
-    });
   } else {
-    console.log(`\n\n=== MOCK SMS ===\nTo: ${user.mobileNumber}\nYour SAAN AI Password Reset OTP is: ${otp}\n================\n\n`);
+    console.log("\n\n=== MOCK SMS ===\nTo: " + user.mobileNumber + "\nYour SAAN AI Password Reset OTP is: " + otp + "\n================\n\n");
     return res.status(200).json({
-      message: `OTP sent! (Mock OTP: ${otp})`,
+      message: "OTP sent! (Mock OTP: " + otp + ")",
     });
   }
 });
@@ -252,8 +287,18 @@ export const verifyOtp = asyncHandler(async (req, res) => {
     throw new Error("Email/Mobile and OTP are required");
   }
 
+  const cleanId = identifier.toString().trim();
+  const escaped = cleanId.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+  const caseInsensitiveRegex = new RegExp('^' + escaped + '$', 'i');
+
   const user = await User.findOne({
-    $or: [{ email: identifier }, { mobileNumber: identifier }]
+    $or: [
+      { email: caseInsensitiveRegex },
+      { mobileNumber: cleanId },
+      { universityId: caseInsensitiveRegex },
+      { teacherId: caseInsensitiveRegex },
+      { name: caseInsensitiveRegex },
+    ],
   });
   if (!user || !user.resetOtp || !user.resetOtpExpires) {
     res.status(400);
@@ -268,7 +313,7 @@ export const verifyOtp = asyncHandler(async (req, res) => {
     throw new Error("OTP has expired. Please request a new one.");
   }
 
-  if (otp !== user.resetOtp) {
+  if (otp.toString().trim() !== user.resetOtp.toString().trim()) {
     res.status(400);
     throw new Error("Invalid OTP. Please check and try again.");
   }
@@ -276,7 +321,7 @@ export const verifyOtp = asyncHandler(async (req, res) => {
   const resetToken = jwt.sign(
     { id: user._id, purpose: "password-reset" },
     process.env.JWT_SECRET,
-    { expiresIn: "5m" }
+    { expiresIn: "10m" }
   );
 
   user.resetOtp = null;
@@ -294,9 +339,9 @@ export const resetPassword = asyncHandler(async (req, res) => {
     throw new Error("Reset token and new password are required");
   }
 
-  if (newPassword.length < 8) {
+  if (newPassword.length < 6) {
     res.status(400);
-    throw new Error("Password must be at least 8 characters");
+    throw new Error("Password must be at least 6 characters");
   }
 
   let decoded;
@@ -346,9 +391,10 @@ export const updateUserProfile = asyncHandler(async (req, res) => {
     user.universityId = null;
   }
 
-  if (req.body.password) {
+  // Only update password if a non-empty new password is explicitly provided
+  if (req.body.password && req.body.password.trim().length >= 6) {
     const salt = await bcrypt.genSalt(10);
-    user.password = await bcrypt.hash(req.body.password, salt);
+    user.password = await bcrypt.hash(req.body.password.trim(), salt);
   }
 
   const updatedUser = await user.save();
@@ -370,4 +416,13 @@ export const updateUserProfile = asyncHandler(async (req, res) => {
     token: token,
     message: "Profile updated successfully",
   });
+});
+
+/* ─── GET ALL STUDENTS (Teacher/Admin view) ────────────────────────── */
+export const getAllStudents = asyncHandler(async (req, res) => {
+  const students = await User.find({ role: 'student' })
+    .select('name email universityId gender createdAt')
+    .sort({ name: 1 })
+    .lean();
+  res.status(200).json(students);
 });

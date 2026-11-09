@@ -9,6 +9,7 @@ import {
     sendMobileOtp,
     verifyMobileOtp,
     updateUserProfile,
+    getAllStudents,
 } from "../controllers/userController.js";
 import { createCheatingLog, getCheatingLogs } from "../controllers/cheatingController.js";
 import protect, { isTeacher, isStudent } from "../middleware/authMiddleware.js";
@@ -21,6 +22,7 @@ router.post("/", registerUser);
 router.post("/auth", loginUser);
 router.post("/logout", logoutUser);
 router.put("/profile", protect, updateUserProfile);
+router.get("/students", protect, isTeacher, getAllStudents);
 
 //user profile pic :-
 router.post(

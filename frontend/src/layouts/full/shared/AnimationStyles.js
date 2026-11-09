@@ -8,6 +8,17 @@ import { GlobalStyles } from '@mui/material';
 const AnimationStyles = () => (
   <GlobalStyles
     styles={{
+      /* ── Global Interactive Cursors ──────────────────────────────── */
+      'button, a, [role="button"], .MuiButton-root, .MuiIconButton-root, .MuiMenuItem-root, .MuiListItemButton-root, .MuiTab-root, .MuiChip-clickable, .MuiRadio-root, .MuiCheckbox-root, .MuiSwitch-switchBase, .MuiSelect-select, select, [type="button"], [type="submit"]': {
+        cursor: 'pointer !important',
+      },
+      'input, textarea': {
+        cursor: 'text',
+      },
+      '.Mui-disabled, [disabled], [aria-disabled="true"]': {
+        cursor: 'default !important',
+      },
+
       /* ── Entrance: slide up + fade in ─────────────────────────────── */
       '@keyframes fadeSlideUp': {
         from: { opacity: 0, transform: 'translateY(28px)' },

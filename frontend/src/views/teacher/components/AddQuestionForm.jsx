@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Alert,
   Box,
   Button,
   TextField,
@@ -102,6 +103,7 @@ const AddQuestionForm = () => {
 
   const selectedExam = myExams.find(e => e._id === selectedExamId);
   const examType = selectedExam?.examType || 'objective';
+  const isQuestionLimitReached = Number.isFinite(selectedExam?.totalQuestions) && selectedExam.totalQuestions > 0 && questions.length >= selectedExam.totalQuestions;
 
   useEffect(() => {
     if (myExams.length > 0 && !selectedExamId) {
@@ -131,8 +133,9 @@ const AddQuestionForm = () => {
     }
 
     // ✅ Enforce question limit
-    const limit = selectedExam?.numberOfQuestions;
-    if (limit && questions.length >= limit) {
+    const limit = selectedExam?.totalQuestions;
+    const isQuestionLimitReached = Number.isFinite(limit) && limit > 0 && questions.length >= limit;
+    if (isQuestionLimitReached) {
       swal(
         'Question Limit Reached',
         `This exam allows a maximum of ${limit} question${limit > 1 ? 's' : ''}. You have already added ${questions.length}/${limit}. No more questions can be added.`,
@@ -189,6 +192,13 @@ const AddQuestionForm = () => {
 
     if (!selectedExamId) {
       swal('', 'Please select or create an exam first before importing.', 'error');
+      e.target.value = null;
+      return;
+    }
+
+    const limit = selectedExam?.totalQuestions;
+    if (Number.isFinite(limit) && limit > 0 && questions.length >= limit) {
+      swal('Question Limit Reached', `This exam allows a maximum of ${limit} questions. You already have ${questions.length}/${limit}. Please increase the limit in Edit Exam to add more.`, 'warning');
       e.target.value = null;
       return;
     }
@@ -250,6 +260,13 @@ const AddQuestionForm = () => {
       return;
     }
 
+    const limit = selectedExam?.totalQuestions;
+    if (Number.isFinite(limit) && limit > 0 && questions.length >= limit) {
+      swal('Question Limit Reached', `This exam allows a maximum of ${limit} questions. You already have ${questions.length}/${limit}. Please increase the limit in Edit Exam to add more.`, 'warning');
+      e.target.value = null;
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = async (event) => {
       try {
@@ -293,6 +310,13 @@ const AddQuestionForm = () => {
 
     if (!selectedExamId) {
       swal('', 'Please select an exam first.', 'error');
+      e.target.value = null;
+      return;
+    }
+
+    const limit = selectedExam?.totalQuestions;
+    if (Number.isFinite(limit) && limit > 0 && questions.length >= limit) {
+      swal('Question Limit Reached', `This exam allows a maximum of ${limit} questions. You already have ${questions.length}/${limit}. Please increase the limit in Edit Exam to add more.`, 'warning');
       e.target.value = null;
       return;
     }
@@ -724,7 +748,13 @@ const AddQuestionForm = () => {
         }}
       >
         <CardContent sx={{ p: { xs: 2, md: 4 } }}>
+          {isQuestionLimitReached && (
+            <Alert severity="warning" sx={{ mb: 3, borderRadius: '12px', fontWeight: 600 }}>
+              🔒 Question Limit Reached: This exam has reached its configured limit of {selectedExam?.totalQuestions} questions ({questions.length}/{selectedExam?.totalQuestions}). Adding more questions is restricted. To add more, increase the "Questions per Student" limit in Edit Exam or delete an existing question below.
+            </Alert>
+          )}
           <TextField
+            disabled={isQuestionLimitReached}
             label="Question Text"
             placeholder="e.g., Explain the concept of Inheritance in OOP?"
             value={newQuestion}
@@ -772,6 +802,7 @@ const AddQuestionForm = () => {
                         <Box sx={{ p: 1, borderRadius: '6px', bgcolor: 'rgba(0,0,0,0.03)', fontWeight: 800 }}>{index + 1}</Box>
                         <TextField
                           placeholder={`Option ${index + 1} content...`}
+                          disabled={isQuestionLimitReached}
                           value={newOptions[index]}
                           onChange={(e) => {
                             const updatedOptions = [...newOptions];
@@ -831,7 +862,7 @@ const AddQuestionForm = () => {
             <Button 
                 variant="contained" 
                 onClick={handleAddQuestion}
-                disabled={isLoading}
+                disabled={isLoading || (Number.isFinite(selectedExam?.totalQuestions) && selectedExam.totalQuestions > 0 && questions.length >= selectedExam.totalQuestions)}
                 startIcon={isLoading ? <CircularProgress size={16} color="inherit" /> : null}
                 sx={{ 
                     borderRadius: '10px', 
@@ -840,7 +871,8 @@ const AddQuestionForm = () => {
                     background: 'linear-gradient(135deg,#6C63FF,#8E84FF)',
                     boxShadow: '0 4px 14px rgba(108,99,255,0.39)',
                     fontWeight: 700,
-                    textTransform: 'none'
+                    textTransform: 'none',
+                    cursor: (Number.isFinite(selectedExam?.totalQuestions) && selectedExam.totalQuestions > 0 && questions.length >= selectedExam.totalQuestions) || isLoading ? 'default' : 'pointer'
                 }}
             >
               {isLoading ? 'Adding...' : 'Add Question to List'}

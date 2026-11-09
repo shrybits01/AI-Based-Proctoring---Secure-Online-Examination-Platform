@@ -186,7 +186,7 @@ const TestPage = () => {
           }
         } else {
           const correctOption = question.options.find((opt) => opt.isCorrect);
-          if (correctOption && correctOption._id === studentAnswer) {
+          if (correctOption && String(correctOption._id) === String(studentAnswer)) {
             correctCount++;
           } else if (selectedExam?.allowNegativeMarking) {
             correctCount -= (selectedExam.negativeMarks || 1);
@@ -239,27 +239,30 @@ const TestPage = () => {
 
       questions.forEach((question, index) => {
         const studentAnswer = selectedAnswers[index];
-        if (studentAnswer) {
+        const isAttempted = studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '';
+        if (isAttempted) {
           if (question.type === 'subjective') {
-            if (studentAnswer.trim().toLowerCase() === (question.correctAnswerText || '').trim().toLowerCase()) {
+            const isCorrect = String(studentAnswer).trim().toLowerCase() === String(question.correctAnswerText || '').trim().toLowerCase();
+            if (isCorrect) {
               freshScore++;
               correctAnswersCount++;
             } else {
+              incorrectAnswersCount++;
               if (selectedExam?.allowNegativeMarking) {
                 freshScore -= (selectedExam.negativeMarks || 1);
               }
-              incorrectAnswersCount++;
             }
           } else {
-            const correctOption = question.options.find((opt) => opt.isCorrect);
-            if (correctOption && correctOption._id === studentAnswer) {
+            const correctOption = question.options?.find((opt) => opt.isCorrect === true || opt.isCorrect === 'true');
+            const isCorrect = correctOption && String(correctOption._id) === String(studentAnswer);
+            if (isCorrect) {
               freshScore++;
               correctAnswersCount++;
             } else {
+              incorrectAnswersCount++;
               if (selectedExam?.allowNegativeMarking) {
                 freshScore -= (selectedExam.negativeMarks || 1);
               }
-              incorrectAnswersCount++;
             }
           }
         } else {
@@ -280,7 +283,7 @@ const TestPage = () => {
            detail = `Your answer: "${studentAnswer}" | Correct: "${question.correctAnswerText}"`;
         } else {
            const correctOption = question.options.find((opt) => opt.isCorrect);
-           status = (correctOption && correctOption._id === studentAnswer) ? 'Correct' : 'Incorrect';
+           status = (correctOption && String(correctOption._id) === String(studentAnswer)) ? 'Correct' : 'Incorrect';
         }
 
         return {
@@ -292,20 +295,27 @@ const TestPage = () => {
 
       const formattedAnswers = questions.map((question, index) => {
         const studentAnswer = selectedAnswers[index];
+        const isAttempted = studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '';
         if (question.type === 'subjective') {
+          const isCorrect = isAttempted && String(studentAnswer).trim().toLowerCase() === String(question.correctAnswerText || '').trim().toLowerCase();
           return {
+            questionId: question._id,
             questionIndex: index,
             questionType: 'subjective',
-            answerText: studentAnswer || '',
-            isCorrect: (studentAnswer || '').trim().toLowerCase() === (question.correctAnswerText || '').trim().toLowerCase(),
+            answerText: isAttempted ? String(studentAnswer).trim() : '',
+            isAttempted,
+            isCorrect,
           };
         } else {
-          const selectedOption = question.options.find((opt) => opt._id === studentAnswer);
+          const correctOption = question.options?.find((opt) => opt.isCorrect === true || opt.isCorrect === 'true');
+          const isCorrect = isAttempted && correctOption && String(correctOption._id) === String(studentAnswer);
           return {
+            questionId: question._id,
             questionIndex: index,
             questionType: 'objective',
-            selectedOptionId: studentAnswer || null,
-            isCorrect: selectedOption ? selectedOption.isCorrect : false,
+            selectedOptionId: isAttempted ? studentAnswer : null,
+            isAttempted,
+            isCorrect,
           };
         }
       });
@@ -320,8 +330,11 @@ const TestPage = () => {
         studentEmail: userInfo?.email,
       };
 
-      await submitExamMutation(submissionData).unwrap();
-      const updatedLog = { ...cheatingLog, username: userInfo?.name, email: userInfo?.email, score: freshScore };
+      const serverSubmission = await submitExamMutation(submissionData).unwrap();
+      const finalSubmittedScore = Number(serverSubmission?.submission?.score ?? freshScore);
+      const finalSubmittedTotalQuestions = Number(serverSubmission?.submission?.totalQuestions ?? questions.length);
+
+      const updatedLog = { ...cheatingLog, username: userInfo?.name, email: userInfo?.email, score: finalSubmittedScore };
       await saveCheatingLogMutation(updatedLog).unwrap();
 
       toast.success('Test submitted successfully!');
@@ -329,14 +342,16 @@ const TestPage = () => {
       sessionStorage.removeItem(`exam_seed_${examId}_${userInfo?._id}`);
       navigate('/result', {
         state: {
-          score: freshScore,
-          totalQuestions: questions.length,
+          score: finalSubmittedScore,
+          totalQuestions: finalSubmittedTotalQuestions,
           examName: selectedExam.examName,
           examDuration: selectedExam.duration,
-          correctAnswersCount,
-          incorrectAnswersCount,
-          unattemptedCount,
+          correctAnswersCount: Number(serverSubmission?.correctAnswersCount ?? correctAnswersCount),
+          incorrectAnswersCount: Number(serverSubmission?.incorrectAnswersCount ?? incorrectAnswersCount),
+          unattemptedCount: Number(serverSubmission?.unattemptedCount ?? unattemptedCount),
           answerReport,
+          allowNegativeMarking: selectedExam.allowNegativeMarking,
+          negativeMarks: selectedExam.negativeMarks,
         },
       });
     } catch (error) {

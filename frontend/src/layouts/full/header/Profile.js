@@ -11,7 +11,7 @@ import {
   ListItemText,
 } from '@mui/material';
 
-import { IconListCheck, IconMail, IconUser } from '@tabler/icons-react';
+import { IconBook, IconChartBar, IconCirclePlus, IconSettings, IconUser } from '@tabler/icons-react';
 
 import ProfileImg from 'src/assets/images/profile/user-1.jpg';
 
@@ -87,30 +87,50 @@ const Profile = () => {
         transformOrigin={{ horizontal: 'right', vertical: 'top' }}
         sx={{
           '& .MuiMenu-paper': {
-            width: '200px',
+            width: '230px',
+            borderRadius: '16px',
+            boxShadow: '0 10px 35px rgba(108,99,255,0.18)',
+            p: 1,
           },
         }}
       >
-        <MenuItem component={Link} to="/user/profile">
+        <MenuItem component={Link} to="/user/profile" onClick={handleClose2}>
           <ListItemIcon>
-            <IconUser width={20} />
+            <IconUser width={20} color="#6C63FF" />
           </ListItemIcon>
-          <ListItemText>My Profile</ListItemText>
+          <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>My Profile</ListItemText>
         </MenuItem>
-        <MenuItem component={Link} to="/user/account">
+        <MenuItem component={Link} to="/user/account" onClick={handleClose2}>
           <ListItemIcon>
-            <IconMail width={20} />
+            <IconSettings width={20} color="#00D4AA" />
           </ListItemIcon>
-          <ListItemText>My Account</ListItemText>
+          <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>Account Settings</ListItemText>
         </MenuItem>
-        <MenuItem>
-          <ListItemIcon component={Link} to="/user/tasks">
-            <IconListCheck width={20} />
-          </ListItemIcon>
-          <ListItemText>My Tasks</ListItemText>
-        </MenuItem>
-        <Box mt={1} py={1} px={2}>
-          <Button variant="outlined" color="primary" onClick={logoutHandler} fullWidth>
+        {userInfo?.role === 'student' ? (
+          <>
+            <MenuItem component={Link} to="/exam" onClick={handleClose2}>
+              <ListItemIcon>
+                <IconBook width={20} color="#6C63FF" />
+              </ListItemIcon>
+              <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>My Exams</ListItemText>
+            </MenuItem>
+            <MenuItem component={Link} to="/my-results" onClick={handleClose2}>
+              <ListItemIcon>
+                <IconChartBar width={20} color="#EC4899" />
+              </ListItemIcon>
+              <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>My Results</ListItemText>
+            </MenuItem>
+          </>
+        ) : (
+          <MenuItem component={Link} to="/create-exam" onClick={handleClose2}>
+            <ListItemIcon>
+              <IconCirclePlus width={20} color="#6C63FF" />
+            </ListItemIcon>
+            <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>Create Exam</ListItemText>
+          </MenuItem>
+        )}
+        <Box mt={1} pt={1} px={1} sx={{ borderTop: '1px solid rgba(0,0,0,0.08)' }}>
+          <Button variant="outlined" color="primary" onClick={logoutHandler} fullWidth sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 700 }}>
             Logout
           </Button>
         </Box>

@@ -61,6 +61,7 @@ const EditExamPage = () => {
         allowNegativeMarking: examData.allowNegativeMarking || false,
         negativeMarks: examData.negativeMarks || 1,
         description: examData.description || '',
+        studentAccess: examData.allowedUsers && examData.allowedUsers.length > 0 ? 'custom' : 'all',
         allowedUsers: examData.allowedUsers ? examData.allowedUsers.join(', ') : '',
       });
     }
@@ -77,9 +78,14 @@ const EditExamPage = () => {
     validationSchema: examValidationSchema,
     onSubmit: async (values) => {
       try {
-        await updateExam({ id: examId, ...values }).unwrap();
+        const payload = {
+          ...values,
+          allowedUsers: values.studentAccess === 'all' ? '' : values.allowedUsers,
+        };
+        delete payload.studentAccess;
+        await updateExam({ id: examId, ...payload }).unwrap();
         toast.success('Exam Updated successfully!');
-        navigate('/dashboard'); // Go back to dashboard after editing
+        navigate('/dashboard');
       } catch (err) {
         toast.error(err?.data?.message || err.error || 'Failed to update exam');
       }

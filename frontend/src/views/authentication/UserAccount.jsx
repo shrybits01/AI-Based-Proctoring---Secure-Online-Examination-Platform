@@ -10,25 +10,29 @@ import { useUpdateUserMutation } from '../../slices/usersApiSlice';
 import { setCredentials } from '../../slices/authSlice';
 import AuthUpdate from './auth/AuthUpdate';
 
+// Password is OPTIONAL on update — only validate if user types something
 const userValidationSchema = yup.object({
   name: yup.string().min(2).max(25).required('Please enter your name'),
   email: yup.string('Enter your email').email('Enter a valid email').required('Email is required'),
+  // password is optional — blank = keep existing
   password: yup
-    .string('Enter your password')
-    .min(2, 'Password should be of minimum 8 characters length')
-    .required('Password is required'),
+    .string('Enter your new password')
+    .test('min-if-filled', 'Password must be at least 6 characters', (val) => !val || val.length >= 6),
   confirm_password: yup
     .string()
-    .required('Confirm Password is required')
-    .oneOf([yup.ref('password'), null], 'Password must match'),
+    .test('passwords-match', 'Passwords must match', function (val) {
+      const { password } = this.parent;
+      if (!password) return true;   // no new password → skip confirm
+      return val === password;
+    }),
   role: yup.string().oneOf(['student', 'teacher'], 'Invalid role').required('Role is required'),
   universityId: yup.string().when('role', {
     is: 'student',
-    then: () => yup.string().required('Student ID is required for a student profile')
+    then: () => yup.string().required('Student ID is required for a student profile'),
   }),
   teacherId: yup.string().when('role', {
     is: 'teacher',
-    then: () => yup.string().required('Teacher ID is required for a teacher profile')
+    then: () => yup.string().required('Teacher ID is required for a teacher profile'),
   }),
 });
 
@@ -38,7 +42,7 @@ const UserAccount = () => {
   const initialUserValues = {
     name: userInfo?.name || '',
     email: userInfo?.email || '',
-    password: userInfo?.password || '',
+    password: '',           // always blank — user must type a new password to change it
     confirm_password: '',
     role: userInfo?.role || 'student',
     universityId: userInfo?.universityId || '',
@@ -48,39 +52,53 @@ const UserAccount = () => {
   const formik = useFormik({
     initialValues: initialUserValues,
     validationSchema: userValidationSchema,
-    onSubmit: (values, action) => {
+    onSubmit: (values) => {
       handleSubmit(values);
     },
   });
 
   const dispatch = useDispatch();
-
   const [updateProfile] = useUpdateUserMutation();
 
   const handleSubmit = async ({ name, email, password, confirm_password, role, universityId, teacherId }) => {
-    if (password !== confirm_password) {
+    // Only include password in payload if the user actually typed one
+    if (password && password !== confirm_password) {
       toast.error('Passwords do not match');
-    } else {
-      try {
-        const res = await updateProfile({
-          _id: userInfo._id,
-          name,
-          email,
-          password,
-          role,
-          universityId: role === 'student' ? universityId : null,
-          teacherId: role === 'teacher' ? teacherId : null,
-        }).unwrap();
-        dispatch(setCredentials(res));
-        toast.success('Profile updated successfully');
-      } catch (err) {
-        toast.error(err?.data?.message || err.error);
+      return;
+    }
+
+    try {
+      const payload = {
+        _id: userInfo._id,
+        name,
+        email,
+        role,
+        universityId: role === 'student' ? universityId : null,
+        teacherId: role === 'teacher' ? teacherId : null,
+      };
+
+      // Only attach password if the user typed a new one
+      if (password) {
+        payload.password = password;
       }
+
+      const res = await updateProfile(payload).unwrap();
+      dispatch(setCredentials(res));
+      toast.success('Profile updated successfully');
+      formik.resetForm({
+        values: {
+          ...formik.values,
+          password: '',
+          confirm_password: '',
+        },
+      });
+    } catch (err) {
+      toast.error(err?.data?.message || err.error);
     }
   };
 
   return (
-    <PageContainer title="UserAccount" description="this is UserAccount page">
+    <PageContainer title="Account Settings" description="Update your account information">
       <Box
         sx={{
           position: 'relative',

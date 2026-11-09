@@ -62,6 +62,9 @@ const Router = createBrowserRouter(
           <Route path="/my-results/:submissionId" exact={true} element={<StudentSubmissionDetail />} />
           <Route path="/leaderboard" exact={true} element={<LeaderboardPage />} />
           <Route path="/support" exact={true} element={<SupportPage />} />
+          {/* Profile & Account — kept inside PrivateRoute so auth is always enforced */}
+          <Route path="/user/profile" exact={true} element={<UserProfile />} />
+          <Route path="/user/account" exact={true} element={<UserAccount />} />
           <Route path="" element={<TeacherRoute />}>
             <Route path="/create-exam" exact={true} element={<CreateExamPage />} />
             <Route path="/edit-exam/:examId" exact={true} element={<EditExamPage />} />
@@ -75,11 +78,6 @@ const Router = createBrowserRouter(
           <Route path="exam/:examId" exact={true} element={<ExamDetails />} />
           <Route path="exam/:examId/:testId" exact={true} element={<TestPage />} />
         </Route>
-      </Route>
-      {/* User layout */}
-      <Route path="/user" element={<FullLayout />}>
-        <Route path="profile" exact={true} element={<UserProfile />} />
-        <Route path="account" exact={true} element={<UserAccount />} />
       </Route>
 
       {/* Authentication layout */}

@@ -1,3 +1,5 @@
+import { useGetAllStudentsQuery } from '../../../slices/usersApiSlice.js';
+import { Alert, Chip } from '@mui/material';
 import React from 'react';
 import {
   Box,
@@ -13,6 +15,35 @@ import PhonelinkRoundedIcon from '@mui/icons-material/PhonelinkRounded';
 
 const CreateExam = ({ formik, title, subtitle, subtext }) => {
   const { values, errors, touched, handleBlur, handleChange, handleSubmit } = formik;
+
+  const { data: registeredStudents = [] } = useGetAllStudentsQuery();
+
+  const handleStudentAccessChange = (event) => {
+    const value = event.target.value;
+    formik.setFieldValue('studentAccess', value);
+    if (value === 'all') {
+      formik.setFieldValue('allowedUsers', '');
+    }
+  };
+
+  const handleToggleStudent = (studentEmail) => {
+    const currentList = (values.allowedUsers || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    const index = currentList.indexOf(studentEmail);
+    if (index >= 0) {
+      currentList.splice(index, 1);
+    } else {
+      currentList.push(studentEmail);
+    }
+    formik.setFieldValue('allowedUsers', currentList.join(', '));
+  };
+
+  const handleSelectAllRegistered = () => {
+    const allEmails = registeredStudents.map(s => s.email).filter(Boolean);
+    formik.setFieldValue('allowedUsers', allEmails.join(', '));
+  };
 
   return (
     <>
@@ -197,24 +228,88 @@ const CreateExam = ({ formik, title, subtitle, subtext }) => {
 
           <Grid item xs={12}>
             <TextField
-              id="allowedUsers"
-              name="allowedUsers"
-              label="Allowed Students (UIDs/Emails)"
-              placeholder="e.g. jdoe123, student@school.edu"
-              variant="outlined"
-              value={values.allowedUsers || ''}
-              onChange={handleChange}
+              id="studentAccess"
+              name="studentAccess"
+              select
+              label="Student Assignment"
+              value={values.studentAccess || 'all'}
+              onChange={handleStudentAccessChange}
               onBlur={handleBlur}
-              error={touched.allowedUsers && errors.allowedUsers ? true : false}
-              helperText={
-                touched.allowedUsers && errors.allowedUsers
-                  ? errors.allowedUsers
-                  : "Optional: Leave empty to allow ALL students. Separate multiple line inputs with commas."
-              }
+              error={touched.studentAccess && errors.studentAccess ? true : false}
+              helperText="Choose whether to assign this exam to all students at once or to specific selected students."
               fullWidth
-              multiline
-              rows={2}
-            />
+              sx={{ '& .MuiSelect-select': { cursor: 'pointer' } }}
+            >
+              <MenuItem value="all">👥 All Students (Assign to everyone)</MenuItem>
+              <MenuItem value="custom">🎯 Specific Students (Custom selection)</MenuItem>
+            </TextField>
+          </Grid>
+
+          <Grid item xs={12}>
+            {values.studentAccess === 'all' ? (
+              <Alert severity="success" sx={{ borderRadius: '12px', fontWeight: 600 }}>
+                👥 <strong>All Students Mode:</strong> This exam will be automatically assigned to all {registeredStudents.length > 0 ? `${registeredStudents.length} ` : ''}registered students. No manual email entry required.
+              </Alert>
+            ) : (
+              <Box sx={{ p: 2.5, bgcolor: '#fbfbfb', border: '1px solid #e2e8f0', borderRadius: '14px' }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
+                  <Typography variant="subtitle2" fontWeight={700} color="text.primary">
+                    Quick-Select Registered Students ({registeredStudents.length} found):
+                  </Typography>
+                  {registeredStudents.length > 0 && (
+                    <Button 
+                      size="small" 
+                      variant="outlined" 
+                      onClick={handleSelectAllRegistered}
+                      sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '8px' }}
+                    >
+                      Select All Students
+                    </Button>
+                  )}
+                </Stack>
+                {registeredStudents.length > 0 && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                    {registeredStudents.map((st) => {
+                      const isSelected = (values.allowedUsers || '').toLowerCase().includes(st.email.toLowerCase());
+                      return (
+                        <Chip
+                          key={st._id}
+                          label={`${st.name} (${st.email})`}
+                          color={isSelected ? "primary" : "default"}
+                          variant={isSelected ? "filled" : "outlined"}
+                          onClick={() => handleToggleStudent(st.email)}
+                          sx={{ 
+                            cursor: 'pointer', 
+                            fontWeight: isSelected ? 700 : 500,
+                            borderRadius: '8px',
+                          }}
+                        />
+                      );
+                    })}
+                  </Stack>
+                )}
+                <TextField
+                  id="allowedUsers"
+                  name="allowedUsers"
+                  label="Selected Student Emails / IDs"
+                  placeholder="e.g. student1@gmail.com, student2@gmail.com"
+                  variant="outlined"
+                  value={values.allowedUsers || ''}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  error={touched.allowedUsers && errors.allowedUsers ? true : false}
+                  helperText="Selected students list. You can click chips above or type comma-separated emails."
+                  fullWidth
+                  multiline
+                  rows={2}
+                  sx={{
+                    bgcolor: '#fff',
+                    borderRadius: '8px',
+                    '& .MuiInputBase-input': { cursor: 'text' },
+                  }}
+                />
+              </Box>
+            )}
           </Grid>
 
           <Grid item xs={12} sm={6}>

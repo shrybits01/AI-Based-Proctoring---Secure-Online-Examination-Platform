@@ -14,6 +14,7 @@ import { useSelector } from 'react-redux';
 import { Navigate } from 'react-router-dom';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from 'recharts';
 import { jsPDF } from 'jspdf';
+import { useGetMySubmissionsQuery } from '../../slices/examApiSlice.js';
 import { IconCertificate } from '@tabler/icons-react';
 
 /* ─── Animated ring ──────────────────────────────────────────── */
@@ -120,10 +121,30 @@ const ResultPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
+  const { data: mySubmissionsData } = useGetMySubmissionsQuery(undefined, {
+    skip: !!location.state,
+  });
+
   if (userInfo?.role === 'teacher') {
     return <Navigate to="/dashboard" />;
   }
-  const state = location.state || {};
+
+  const latestSub = mySubmissionsData?.submissions?.[0];
+  const state = location.state || (latestSub ? {
+    score: latestSub.score,
+    totalQuestions: latestSub.totalQuestions,
+    examName: latestSub.examId?.examName || 'Exam',
+    examDuration: latestSub.examId?.duration || 0,
+    correctAnswersCount: (latestSub.answers || []).filter(a => a.isCorrect).length,
+    incorrectAnswersCount: (latestSub.answers || []).filter(a => a.isAttempted && !a.isCorrect).length,
+    unattemptedCount: (latestSub.answers || []).filter(a => !a.isAttempted).length,
+    answerReport: (latestSub.answers || []).map(a => ({
+      status: !a.isAttempted ? 'Unattempted' : a.isCorrect ? 'Correct' : 'Incorrect',
+      detail: a.answerText ? `Your answer: "${a.answerText}"` : '',
+      type: a.questionType || 'objective'
+    }))
+  } : {});
+
   const { 
     score = 0, 
     totalQuestions = 0, 
@@ -132,14 +153,19 @@ const ResultPage = () => {
     correctAnswersCount = 0,
     incorrectAnswersCount = 0,
     unattemptedCount = 0,
-    answerReport = []
+    answerReport = [],
+    allowNegativeMarking = false,
+    negativeMarks = 0
   } = state;
 
-  const percentage = totalQuestions > 0 ? Math.round((score / totalQuestions) * 100) : 0;
-  const passingScore = Math.ceil((totalQuestions * 40) / 100);
-  const isPassed = score >= passingScore;
+  const normalizedScore = Number(score) || 0;
+  const normalizedTotalQuestions = Number(totalQuestions) || 0;
+  const percentage = normalizedTotalQuestions > 0 ? Math.round((Math.max(0, normalizedScore) / normalizedTotalQuestions) * 100) : 0;
+  // If 1 question, 1 correct answer (100%) passes. For multiple questions, 40% passes
+  const passingScore = normalizedTotalQuestions === 1 ? 1 : Math.max(1, Math.ceil((normalizedTotalQuestions * 40) / 100));
+  const isPassed = normalizedScore >= passingScore;
 
-  const displayScore = Number.isInteger(score) ? score : Number(score).toFixed(2);
+  const displayScore = Number.isInteger(normalizedScore) ? normalizedScore : Number(normalizedScore).toFixed(2);
 
   const pieData = [
     { name: 'Correct', value: correctAnswersCount, color: '#00D4AA' },
@@ -313,6 +339,9 @@ const ResultPage = () => {
                   <StatPill label="Final Score" value={displayScore} color="#6C63FF" />
                   <StatPill label="Correct" value={correctAnswersCount} color="#00D4AA" />
                   <StatPill label="Incorrect" value={incorrectAnswersCount} color="#FF6B6B" />
+                  {allowNegativeMarking && (
+                    <StatPill label="Penalty Applied" value={`-${incorrectAnswersCount * (negativeMarks || 1)}`} color="#FF6B6B" />
+                  )}
                 </Stack>
               </Box>
 

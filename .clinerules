@@ -1,0 +1,4 @@
+- Never read, print or edit .env files or any secrets.
+- Make minimal changes. Do not refactor unrelated code.
+- After every completed fix, append a new dated entry to antigravity.md (problem, root cause, files changed, how it was tested). Never delete older entries.
+- Always explain the plan first and wait for my approval before editing.

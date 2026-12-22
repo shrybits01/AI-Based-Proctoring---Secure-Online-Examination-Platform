@@ -1,30 +1,37 @@
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 
+// Auth failures carry a `code` so the frontend can end the session only for these
+// (other 401s, e.g. a wrong current password, must not log the user out).
+const authFail = (res, code, message) => res.status(401).json({ message, code });
+
 const protect = async (req, res, next) => {
-  let token;
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) {
+    return authFail(res, "NO_TOKEN", "Please log in to continue.");
+  }
 
-  if (
-    req.headers.authorization &&
-    req.headers.authorization.startsWith("Bearer")
-  ) {
-    try {
-      token = req.headers.authorization.split(" ")[1];
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      
-      // Check if user still exists in database
-      const user = await User.findById(decoded.id).select("-password");
-      if (!user) {
-        return res.status(401).json({ message: "Not authorized — user no longer exists" });
-      }
-
-      req.user = user;
-      next();
-    } catch (error) {
-      return res.status(401).json({ message: "Invalid token" });
+  let decoded;
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch (error) {
+    if (error.name === "TokenExpiredError") {
+      return authFail(res, "SESSION_EXPIRED", "Your session has expired. Please log in again.");
     }
-  } else {
-    return res.status(401).json({ message: "No token, authorization denied" });
+    return authFail(res, "INVALID_TOKEN", "Your session is no longer valid. Please log in again.");
+  }
+
+  try {
+    // Check the user still exists. Database errors go to the error handler (500), not "invalid token".
+    const user = await User.findById(decoded.id).select("-password");
+    if (!user) {
+      return authFail(res, "USER_NOT_FOUND", "This account no longer exists. Please log in again.");
+    }
+    req.user = user;
+    next();
+  } catch (error) {
+    next(error);
   }
 };
 

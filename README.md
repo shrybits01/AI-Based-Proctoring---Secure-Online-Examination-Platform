@@ -155,6 +155,19 @@ To run this project locally, follow these straightforward steps:
      - Frontend: `cd frontend && npm start`
 6. Access the application on `http://localhost:3000`.
 
+### Mobile Third Eye camera over HTTPS
+
+Mobile browsers require a secure context to grant camera access to a LAN website; being on the same Wi-Fi does not make an HTTP page secure. Use an HTTPS URL whose certificate is trusted by both the laptop and phone:
+
+1. For local development, configure a trusted HTTPS certificate that includes the laptop's LAN hostname/IP, or use a secure tunnel such as ngrok or cloudflared. The default self-signed development certificate may not be trusted by the phone.
+2. Ensure the laptop and phone can reach the same HTTPS host. If multiple network interfaces are active, select the laptop's Wi-Fi address in the Third Eye setup dialog.
+3. Open the HTTPS exam URL on the laptop, then scan its QR code using the phone's browser. Allow camera access.
+4. If signalling connects but video does not, check router/AP client isolation and firewall rules. Some networks block direct WebRTC traffic; configure a TURN service using the settings below.
+
+An HTTP LAN link cannot access the phone camera. A QR code that opens but cannot start the camera needs a trusted HTTPS certificate; a camera that starts but cannot stream usually indicates a WebRTC/network issue.
+
+Third Eye uses STUN by default. For networks that require TURN, configure `REACT_APP_TURN_URL`, `REACT_APP_TURN_USERNAME`, and `REACT_APP_TURN_CREDENTIAL` in the frontend build environment. `REACT_APP_TURN_URL` accepts one or more comma-separated URLs. Use credentials from a TURN provider, preferably short-lived credentials; frontend environment values are included in the browser bundle and are not secret.
+
 ## Contributors
 
 - **Avinash Kumar** (AvinashKumar2202) and Team

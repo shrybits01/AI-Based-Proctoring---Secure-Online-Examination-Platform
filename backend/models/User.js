@@ -17,6 +17,8 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
+      lowercase: true,
+      trim: true,
     },
     password: {
       type: String,
@@ -53,8 +55,11 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
     notifications: [notificationSchema],
+    // Stores the SHA-256 hash of the password-reset OTP (never the OTP itself).
     resetOtp: { type: String, default: null },
     resetOtpExpires: { type: Date, default: null },
+    resetOtpAttempts: { type: Number, default: 0 },
+    resetOtpSentAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

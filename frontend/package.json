@@ -6,6 +6,7 @@
     "@babel/runtime": "^7.29.2",
     "@emotion/react": "11.11.1",
     "@emotion/styled": "11.11.0",
+    "@mediapipe/face_detection": "^0.4.1646425229",
     "@mui/icons-material": "5.11.16",
     "@mui/lab": "5.0.0-alpha.133",
     "@mui/material": "5.13.4",

@@ -10,6 +10,10 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 import { IconShare, IconHome, IconBook, IconDownload } from '@tabler/icons-react';
 import { toast } from 'react-toastify';
+import { getNegativeMarks, roundMarks } from 'src/utils/negativeMarking';
+import {
+  getSubmissionResult, getAnswerCounts, getAnswerStatus, formatScore, ANSWER_STATUS_LABEL,
+} from 'src/utils/examResult';
 import { useSelector } from 'react-redux';
 import { Navigate } from 'react-router-dom';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from 'recharts';
@@ -122,59 +126,60 @@ const ResultPage = () => {
   const navigate = useNavigate();
 
   const { data: mySubmissionsData } = useGetMySubmissionsQuery(undefined, {
-    skip: !!location.state,
+    skip: !!location.state?.submission,
   });
 
   if (userInfo?.role === 'teacher') {
     return <Navigate to="/dashboard" />;
   }
 
-  const latestSub = mySubmissionsData?.submissions?.[0];
-  const state = location.state || (latestSub ? {
-    score: latestSub.score,
-    totalQuestions: latestSub.totalQuestions,
-    examName: latestSub.examId?.examName || 'Exam',
-    examDuration: latestSub.examId?.duration || 0,
-    correctAnswersCount: (latestSub.answers || []).filter(a => a.isCorrect).length,
-    incorrectAnswersCount: (latestSub.answers || []).filter(a => a.isAttempted && !a.isCorrect).length,
-    unattemptedCount: (latestSub.answers || []).filter(a => !a.isAttempted).length,
-    answerReport: (latestSub.answers || []).map(a => ({
-      status: !a.isAttempted ? 'Unattempted' : a.isCorrect ? 'Correct' : 'Incorrect',
-      detail: a.answerText ? `Your answer: "${a.answerText}"` : '',
-      type: a.questionType || 'objective'
-    }))
-  } : {});
+  // The graded submission from the server: passed by TestPage via router state, or after a
+  // refresh the latest one from my-submissions (the RTK transform already returns an array).
+  const submission = location.state?.submission || mySubmissionsData?.[0] || null;
+  const exam = submission?.examId && typeof submission.examId === 'object' ? submission.examId : {};
+  const examName = location.state?.examName || exam.examName || 'Exam';
+  const examDuration = location.state?.examDuration ?? exam.duration ?? 0;
 
-  const { 
-    score = 0, 
-    totalQuestions = 0, 
-    examName = 'Exam', 
-    examDuration = 0,
-    correctAnswersCount = 0,
-    incorrectAnswersCount = 0,
-    unattemptedCount = 0,
-    answerReport = [],
-    allowNegativeMarking = false,
-    negativeMarks = 0
-  } = state;
+  const { score, totalMarks, percentage, passingPercentage, passed: isPassed, pendingReviewCount } = getSubmissionResult(submission);
+  const counts = getAnswerCounts(submission);
+  const correctAnswersCount = counts.correct;
+  const incorrectAnswersCount = counts.incorrect;
+  const unattemptedCount = counts.unattempted;
 
-  const normalizedScore = Number(score) || 0;
-  const normalizedTotalQuestions = Number(totalQuestions) || 0;
-  const percentage = normalizedTotalQuestions > 0 ? Math.round((Math.max(0, normalizedScore) / normalizedTotalQuestions) * 100) : 0;
-  // If 1 question, 1 correct answer (100%) passes. For multiple questions, 40% passes
-  const passingScore = normalizedTotalQuestions === 1 ? 1 : Math.max(1, Math.ceil((normalizedTotalQuestions * 40) / 100));
-  const isPassed = normalizedScore >= passingScore;
+  const allowNegativeMarking = !!exam.allowNegativeMarking;
+  // Server's total penalty; legacy submissions fall back to wrong answers × configured penalty.
+  const penaltyApplied = roundMarks(
+    submission?.negativeMarksApplied != null && Number.isFinite(Number(submission.negativeMarksApplied))
+      ? Number(submission.negativeMarksApplied)
+      : incorrectAnswersCount * getNegativeMarks(exam)
+  );
 
-  const displayScore = Number.isInteger(normalizedScore) ? normalizedScore : Number(normalizedScore).toFixed(2);
+  const displayScore = formatScore(score);
+  const passingScore = formatScore((totalMarks * passingPercentage) / 100);
+
+  // Per-question outcome in the order the student saw the questions.
+  const answerReport = [...(submission?.answers || [])]
+    .sort((a, b) => (a.questionIndex ?? 0) - (b.questionIndex ?? 0))
+    .map((a) => {
+      const marks = roundMarks(a.marksAwarded);
+      const marksText = a.maxMarks !== undefined ? `Marks: ${marks > 0 ? '+' : ''}${marks} / ${a.maxMarks}` : '';
+      const answerText = a.answerText ? `Your answer: "${a.answerText}"` : '';
+      return {
+        status: ANSWER_STATUS_LABEL[getAnswerStatus(a)],
+        detail: [answerText, marksText].filter(Boolean).join(' | '),
+        type: a.questionType || 'objective',
+      };
+    });
 
   const pieData = [
     { name: 'Correct', value: correctAnswersCount, color: '#00D4AA' },
     { name: 'Incorrect', value: incorrectAnswersCount, color: '#FF6B6B' },
+    { name: 'Pending review', value: pendingReviewCount, color: '#F59E0B' },
     { name: 'Unattempted', value: unattemptedCount, color: '#A0A0A0' },
   ].filter(item => item.value > 0);
 
   const handleShare = () => {
-    const text = `📝 ${examName}\n✅ Score: ${displayScore}/${totalQuestions} (${percentage}%)\n${isPassed ? '🏆 PASSED' : '❌ FAILED'}\nTested on SAAN AI Exam Platform`;
+    const text = `📝 ${examName}\n✅ Score: ${displayScore}/${totalMarks} (${percentage}%)\n${isPassed ? '🏆 PASSED' : '❌ FAILED'}\nTested on EXAMORA Exam Platform`;
     navigator.clipboard.writeText(text).then(() => toast.success('Result copied to clipboard!'));
   };
 
@@ -226,11 +231,11 @@ const ResultPage = () => {
     doc.setTextColor(60, 60, 60);
     doc.setFontSize(14);
     doc.setFont('helvetica', 'normal');
-    doc.text(`with a brilliant score of ${percentage}% (${displayScore}/${totalQuestions})`, pageWidth / 2, 145, { align: 'center' });
+    doc.text(`with a brilliant score of ${percentage}% (${displayScore}/${totalMarks})`, pageWidth / 2, 145, { align: 'center' });
 
     doc.setFontSize(12);
     doc.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth / 2, 165, { align: 'center' });
-    doc.text('Platform: SAAN AI PROCTORED EXAM', pageWidth / 2, 172, { align: 'center' });
+    doc.text('Platform: EXAMORA PROCTORED EXAM', pageWidth / 2, 172, { align: 'center' });
 
     // Footer decoration
     doc.setDrawColor(0, 212, 170);
@@ -304,8 +309,13 @@ const ResultPage = () => {
                     Duration: <strong>{examDuration} mins</strong>
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
-                    Passing mark: <strong>{passingScore}/{totalQuestions} (40%)</strong>
+                    Passing mark: <strong>{passingScore}/{totalMarks} ({passingPercentage}%)</strong>
                   </Typography>
+                  {pendingReviewCount > 0 && (
+                    <Typography variant="body2" color="warning.main">
+                      {pendingReviewCount} answer(s) awaiting teacher review — result may change.
+                    </Typography>
+                  )}
                 </Box>
               </Stack>
 
@@ -340,7 +350,7 @@ const ResultPage = () => {
                   <StatPill label="Correct" value={correctAnswersCount} color="#00D4AA" />
                   <StatPill label="Incorrect" value={incorrectAnswersCount} color="#FF6B6B" />
                   {allowNegativeMarking && (
-                    <StatPill label="Penalty Applied" value={`-${incorrectAnswersCount * (negativeMarks || 1)}`} color="#FF6B6B" />
+                    <StatPill label="Penalty Applied" value={`-${penaltyApplied}`} color="#FF6B6B" />
                   )}
                 </Stack>
               </Box>

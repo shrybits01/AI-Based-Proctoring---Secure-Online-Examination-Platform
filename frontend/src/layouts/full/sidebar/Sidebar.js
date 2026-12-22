@@ -85,7 +85,8 @@ const Sidebar = (props) => {
         <Box px={2}>
           <Logo />
         </Box>
-        <SidebarItems />
+        {/* Close the mobile drawer after a link is tapped (it used to stay open over the new page). */}
+        <SidebarItems onItemClick={props.onSidebarClose} />
       </Drawer>
     </>
   );

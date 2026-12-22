@@ -49,7 +49,7 @@ const STUDENT_KB = [
     },
     {
         keywords: ['otp', 'forgot password', 'reset password', 'password reset', 'cant login'],
-        answer: '🔑 **Forgot Password?**\n\n1. On the Login page, click **"Forgot Password?"**\n2. Enter your registered email → click **Send OTP**.\n3. Check your inbox for a 6-digit OTP (valid 10 minutes).\n4. Enter the OTP → set your new password.\n\nCheck spam/junk if you don\'t see the email.',
+        answer: '🔑 **Forgot Password?**\n\n1. On the Login page, click **"Forgot Password?"**\n2. Enter your registered email or mobile number → click **Continue**.\n3. Enter and confirm your new password → click **Reset Password**.\n4. Log in with the new password.',
     },
     {
         keywords: ['cheat', 'fullscreen', 'violation', 'warning', 'leave exam', 'tab switch'],
@@ -109,11 +109,11 @@ const TEACHER_KB = [
     },
     {
         keywords: ['hello', 'hi', 'hey', 'help'],
-        answer: '👋 **Hi Teacher! I\'m SAAN Assistant.**\nI can help you with:\n- 📝 Creating exams & adding questions\n- 📋 Viewing exam logs & results\n- 📱 Setting up Third Eye (mobile proctoring)\n- 🚨 Viewing student issue reports\n- 🗑️ Managing exams\nJust type your question!',
+        answer: '👋 **Hi Teacher! I\'m EXAMORA Assistant.**\nI can help you with:\n- 📝 Creating exams & adding questions\n- 📋 Viewing exam logs & results\n- 📱 Setting up Third Eye (mobile proctoring)\n- 🚨 Viewing student issue reports\n- 🗑️ Managing exams\nJust type your question!',
     },
 ];
 
-const STUDENT_GREETING = `👋 **Hi! I'm SAAN Assistant.** 
+const STUDENT_GREETING = `👋 **Hi! I'm EXAMORA Assistant.** 
 
 I can help you with:
 - 📖 **How to attempt the exam**
@@ -224,7 +224,7 @@ const SupportPage = () => {
 
     const topics = isTeacher ? TEACHER_TOPICS : STUDENT_TOPICS;
     const initGreeting = isTeacher
-        ? '👋 **Hi Teacher! I\'m SAAN Assistant.**\nI can help you with:\n- 📝 Creating exams & adding questions\n- 📋 Viewing exam logs & results\n- 📱 Third Eye mobile proctoring setup\n- 🚨 Viewing student issue reports\nType your question or pick a topic from the left!'
+        ? '👋 **Hi Teacher! I\'m EXAMORA Assistant.**\nI can help you with:\n- 📝 Creating exams & adding questions\n- 📋 Viewing exam logs & results\n- 📱 Third Eye mobile proctoring setup\n- 🚨 Viewing student issue reports\nType your question or pick a topic from the left!'
         : STUDENT_GREETING;
 
     const [messages, setMessages] = useState([{ role: 'bot', text: initGreeting }]);
@@ -273,7 +273,7 @@ const SupportPage = () => {
             console.error(error);
             // Display real error from backend or a generic fallback
             const errDetail = error.data?.message || "Please try again later.";
-            let fallbackMsg = `🚨 **SAAN Assistant is having trouble connecting.**\n\n${errDetail}\n\n---\n**Static Search Result:**\n`;
+            let fallbackMsg = `🚨 **EXAMORA Assistant is having trouble connecting.**\n\n${errDetail}\n\n---\n**Static Search Result:**\n`;
             fallbackMsg += findAnswer(msg, isTeacher);
             setMessages((prev) => [...prev, { role: 'bot', text: fallbackMsg }]);
         } finally {
@@ -299,7 +299,7 @@ const SupportPage = () => {
         : ['Camera issue', 'Submit exam', 'Reset password', 'Technical error'];
 
     return (
-        <PageContainer title="Support — SAAN AI" description="Help & Support Center">
+        <PageContainer title="Support — EXAMORA" description="Help & Support Center">
 
             {/* Header */}
             <Box mb={4} sx={{ animation: 'fadeSlideUp 0.45s cubic-bezier(0.22,1,0.36,1) both' }}>
@@ -414,7 +414,7 @@ const SupportPage = () => {
                                 </Avatar>
                                 <Stack direction="row" alignItems="center" justifyContent="space-between" flex={1}>
                                     <Box>
-                                        <Typography variant="h6" fontWeight={700}>SAAN Assistant</Typography>
+                                        <Typography variant="h6" fontWeight={700}>EXAMORA Assistant</Typography>
                                         <Typography variant="caption" sx={{ color: 'success.main', display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                             <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'success.main' }} /> Online • Always available
                                         </Typography>

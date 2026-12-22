@@ -130,7 +130,6 @@ export const examApiSlice = apiSlice.injectEndpoints({
         url: `/api/config/ip`,
         method: 'GET',
       }),
-      transformResponse: (response) => response.ip || 'localhost',
     }),
 
     // Delete an exam
@@ -166,6 +165,17 @@ export const examApiSlice = apiSlice.injectEndpoints({
         url: `${EXAMS_URL}/exam/submission/${submissionId}`,
         method: 'GET',
       }),
+      providesTags: (result, error, submissionId) => [{ type: 'Submission', id: submissionId }],
+    }),
+
+    // Teacher grades one subjective answer: { submissionId, questionId, verdict: 'correct' | 'incorrect' }
+    gradeSubmissionAnswer: builder.mutation({
+      query: ({ submissionId, questionId, verdict }) => ({
+        url: `${EXAMS_URL}/exam/submission/${submissionId}/grade`,
+        method: 'PUT',
+        body: { questionId, verdict },
+      }),
+      invalidatesTags: (result, error, { submissionId }) => [{ type: 'Submission', id: submissionId }, 'Submission'],
     }),
 
     // Get leaderboard
@@ -193,6 +203,10 @@ export const examApiSlice = apiSlice.injectEndpoints({
         method: 'POST',
         body: data,
       }),
+      invalidatesTags: (result, error, { examId }) => [
+        { type: 'Question', id: 'LIST' },
+        { type: 'Question', id: examId },
+      ],
     }),
 
     // Clear ALL questions from an exam (teacher only)
@@ -205,6 +219,45 @@ export const examApiSlice = apiSlice.injectEndpoints({
         { type: 'Question', id: 'LIST' },
         { type: 'Question', id: examId },
       ],
+    }),
+
+    // Delete one question from an exam (teacher, exam owner only)
+    deleteQuestion: builder.mutation({
+      query: ({ examId, questionId }) => ({
+        url: `${EXAMS_URL}/exam/questions/${examId}/${questionId}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: (result, error, { examId }) => [
+        { type: 'Question', id: 'LIST' },
+        { type: 'Question', id: examId },
+      ],
+    }),
+
+    // Third Eye: start a session for this attempt (returns the QR token once)
+    createThirdEyeSession: builder.mutation({
+      query: (examId) => ({
+        url: `${EXAMS_URL}/exam/third-eye/session`,
+        method: 'POST',
+        body: { examId },
+      }),
+    }),
+
+    // Third Eye: desktop confirms the phone's video arrived
+    verifyThirdEyeSession: builder.mutation({
+      query: (examId) => ({
+        url: `${EXAMS_URL}/exam/third-eye/verify`,
+        method: 'POST',
+        body: { examId },
+      }),
+    }),
+
+    // Third Eye: phone heartbeat (public; the token is the credential)
+    thirdEyeHeartbeat: builder.mutation({
+      query: (token) => ({
+        url: '/api/third-eye/heartbeat',
+        method: 'POST',
+        body: { token },
+      }),
     }),
   }),
 });
@@ -225,9 +278,14 @@ export const {
   useGetExamSubmissionsQuery,
   useGetStudentSubmissionQuery,
   useGetSubmissionByIdQuery,
+  useGradeSubmissionAnswerMutation,
   useGetLeaderboardQuery,
   useBulkImportQuestionsMutation,
   useAiParseQuestionsMutation,
   useCsvImportQuestionsMutation,
   useClearExamQuestionsMutation,
+  useDeleteQuestionMutation,
+  useCreateThirdEyeSessionMutation,
+  useVerifyThirdEyeSessionMutation,
+  useThirdEyeHeartbeatMutation,
 } = examApiSlice;

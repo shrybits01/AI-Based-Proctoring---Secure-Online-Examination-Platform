@@ -1,12 +1,10 @@
 import React, { useState } from 'react';
 import { Box, Typography, Button, Select, Grid, InputAdornment, LinearProgress } from '@mui/material';
-import { IconUser, IconMail, IconLock, IconId, IconDeviceMobile, IconKey, IconEye, IconEyeOff } from '@tabler/icons-react';
+import { IconUser, IconMail, IconLock, IconId, IconDeviceMobile, IconEye, IconEyeOff } from '@tabler/icons-react';
 
 import CustomTextField from '../../../components/forms/theme-elements/CustomTextField';
-import { Stack } from '@mui/system';
-import { useSendMobileOtpMutation, useVerifyMobileOtpMutation } from '../../../slices/usersApiSlice';
 import { toast } from 'react-toastify';
-import axios from "axios";
+import { ALLOWED_PROFILE_PIC_TYPES, validateProfilePicFile } from '../../../utils/profilePicture';
 
 const getStrength = (pw) => {
   let score = 0;
@@ -23,48 +21,13 @@ const strengthColor = ['', '#ef4444', '#f59e0b', '#00b894', '#6C63FF'];
 const AuthRegister = ({ formik, title, subtitle, subtext }) => {
   const { values, errors, touched, handleBlur, handleChange, handleSubmit } = formik;
 
-  const [sendOtp, { isLoading: isSendingOtp }] = useSendMobileOtpMutation();
-  const [verifyOtp, { isLoading: isVerifyingOtp }] = useVerifyMobileOtpMutation();
-
-  const [otpCode, setOtpCode] = useState('');
-  const [isOtpSent, setIsOtpSent] = useState(false);
-  const [isMobileVerified, setIsMobileVerified] = useState(false);
+  // Mobile OTP verification is switched off for now (2026-11-27): no Send/Verify step before Sign Up.
   const [showPw, setShowPw] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [selectedFile, setSelectedFile] = useState(null);
   const [preview, setPreview] = useState("");
 
   const strength = getStrength(values.password || '');
 
-  const handleSendOtp = async () => {
-    if (!values.mobileNumber) {
-      toast.error('Please enter a mobile number first');
-      return;
-    }
-    try {
-      const res = await sendOtp({ mobileNumber: values.mobileNumber }).unwrap();
-      setIsOtpSent(true);
-      toast.success(res.message || 'OTP sent successfully!');
-    } catch (err) {
-      toast.error(err?.data?.message || 'Failed to send OTP');
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    if (!otpCode) {
-      toast.error('Please enter the OTP');
-      return;
-    }
-    try {
-      await verifyOtp({ mobileNumber: values.mobileNumber, otp: otpCode }).unwrap();
-      setIsMobileVerified(true);
-      toast.success('Mobile number verified successfully!');
-    } catch (err) {
-      toast.error(err?.data?.message || 'Invalid OTP');
-    }
-  };
-
-  const isSignUpDisabled = !isMobileVerified;
   return (
     <>
       {title ? (
@@ -90,14 +53,21 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
 
   <input
     type="file"
-    accept="image/*"
+    accept={ALLOWED_PROFILE_PIC_TYPES.join(',')}
     onChange={(e) => {
       const file = e.target.files[0];
+      if (!file) return;
 
-      if (file) {
-        setSelectedFile(file);
-        setPreview(URL.createObjectURL(file));
+      const problem = validateProfilePicFile(file);
+      if (problem) {
+        toast.error(problem);
+        e.target.value = '';
+        return;
       }
+      // Kept in formik; Register.js uploads it right after the account is created.
+      formik.setFieldValue('profilePic', file);
+      if (preview) URL.revokeObjectURL(preview);
+      setPreview(URL.createObjectURL(file));
     }}
   />
 
@@ -355,110 +325,61 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
 
           {/* Conditional Fields for Teacher */}
           {values.role === 'teacher' && (
-            <Grid item xs={12} sm={6}>
-              <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="teacherId" mb="5px" display="block">
-                Teacher ID
-              </Typography>
-              <CustomTextField
-                id="teacherId"
-                name="teacherId"
-                placeholder="Enter Your Teacher ID"
-                variant="outlined"
-                value={values.teacherId}
-                onChange={handleChange}
-                onBlur={handleBlur}
-                error={touched.teacherId && Boolean(errors.teacherId)}
-                helperText={touched.teacherId && errors.teacherId}
-                fullWidth
-                required
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <IconId size={18} color="#EC4899" />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            </Grid>
-          )}
-
-          {/* Mobile Verification (For All Users) */}
-          <Grid item xs={12}>
-            <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="mobileNumber" mb="5px" display="block">
-              Mobile Number
-            </Typography>
-            <Stack direction="row" spacing={2} alignItems="flex-start">
-              <CustomTextField
-                id="mobileNumber"
-                name="mobileNumber"
-                placeholder="Enter Mobile Number"
-                variant="outlined"
-                value={values.mobileNumber}
-                onChange={handleChange}
-                onBlur={handleBlur}
-                error={touched.mobileNumber && Boolean(errors.mobileNumber)}
-                helperText={touched.mobileNumber && errors.mobileNumber}
-                fullWidth
-                required
-                disabled={isMobileVerified}
-                sx={{ flex: 1 }}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <IconDeviceMobile size={18} color="#6C63FF" />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-              {!isMobileVerified && (
-                <Button
-                  variant="outlined"
-                  color="primary"
-                  onClick={handleSendOtp}
-                  disabled={isSendingOtp}
-                  sx={{ height: '43px', minWidth: '95px' }}
-                >
-                  {isSendingOtp ? 'Sending' : (isOtpSent ? 'Resend' : 'Send')}
-                </Button>
-              )}
-            </Stack>
-          </Grid>
-
-          {isOtpSent && !isMobileVerified && (
-            <Grid item xs={12}>
-              <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="otpCode" mb="5px" display="block">
-                Verification OTP
-              </Typography>
-              <Stack direction="row" spacing={2} alignItems="center">
+            <>
+              <Grid item xs={12} sm={6}>
+                <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="teacherId" mb="5px" display="block">
+                  Teacher ID
+                </Typography>
                 <CustomTextField
-                  id="otpCode"
-                  name="otpCode"
-                  placeholder="Enter 6-digit OTP"
+                  id="teacherId"
+                  name="teacherId"
+                  placeholder="Enter Your Teacher ID"
                   variant="outlined"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
+                  value={values.teacherId}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  error={touched.teacherId && Boolean(errors.teacherId)}
+                  helperText={touched.teacherId && errors.teacherId}
                   fullWidth
-                  sx={{ flex: 1 }}
+                  required
                   InputProps={{
                     startAdornment: (
                       <InputAdornment position="start">
-                        <IconKey size={18} color="#00D4AA" />
+                        <IconId size={18} color="#EC4899" />
                       </InputAdornment>
                     ),
                   }}
                 />
-                <Button
-                  variant="contained"
-                  color="success"
-                  onClick={handleVerifyOtp}
-                  disabled={isVerifyingOtp}
-                  sx={{ height: '43px', minWidth: '95px' }}
-                >
-                  Verify
-                </Button>
-              </Stack>
-            </Grid>
+              </Grid>
+            </>
           )}
+
+          {/* Mobile number: plain field (OTP verification switched off for now) */}
+          <Grid item xs={12}>
+            <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="mobileNumber" mb="5px" display="block">
+              Mobile Number
+            </Typography>
+            <CustomTextField
+              id="mobileNumber"
+              name="mobileNumber"
+              placeholder="Enter Mobile Number"
+              variant="outlined"
+              value={values.mobileNumber}
+              onChange={handleChange}
+              onBlur={handleBlur}
+              error={touched.mobileNumber && Boolean(errors.mobileNumber)}
+              helperText={touched.mobileNumber && errors.mobileNumber}
+              fullWidth
+              required
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <IconDeviceMobile size={18} color="#6C63FF" />
+                  </InputAdornment>
+                ),
+              }}
+            />
+          </Grid>
         </Grid>
         <Button
           color="primary"
@@ -466,7 +387,6 @@ const AuthRegister = ({ formik, title, subtitle, subtext }) => {
           size="large"
           fullWidth
           type="submit"
-          disabled={isSignUpDisabled}
         >
           Sign Up
         </Button>

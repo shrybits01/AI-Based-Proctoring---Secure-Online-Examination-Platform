@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
     Box, Card, Typography, Stack, Button, TextField, InputAdornment,
@@ -10,11 +10,7 @@ import {
 import PageContainer from 'src/components/container/PageContainer';
 import Logo from 'src/layouts/full/shared/logo/Logo';
 import { toast } from 'react-toastify';
-import {
-    useForgotPasswordMutation,
-    useVerifyOtpMutation,
-    useResetPasswordMutation,
-} from '../../slices/usersApiSlice';
+import { useResetPasswordDirectMutation } from '../../slices/usersApiSlice';
 
 /* ── Password strength helper ───────────────────────────────────────── */
 const getStrength = (pw) => {
@@ -28,7 +24,7 @@ const getStrength = (pw) => {
 const strengthLabel = ['', 'Weak', 'Fair', 'Good', 'Strong'];
 const strengthColor = ['', '#ef4444', '#f59e0b', '#00b894', '#6C63FF'];
 
-const STEPS = ['Enter Email', 'Verify OTP', 'New Password'];
+const STEPS = ['Enter Email', 'New Password'];
 
 const ForgotPassword = () => {
     const navigate = useNavigate();
@@ -36,79 +32,30 @@ const ForgotPassword = () => {
     // shared state
     const [step, setStep] = useState(0);
     const [identifier, setIdentifier] = useState('');
-    const [resetToken, setResetToken] = useState('');
 
     // step-specific state
-    const [otp, setOtp] = useState(['', '', '', '', '', '']);
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [showPw, setShowPw] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
 
-    const otpRefs = useRef([]);
+    // Simple reset without OTP for now (OTP flow switched off 2026-12-16).
+    const [resetPasswordDirect, { isLoading: resetting }] = useResetPasswordDirectMutation();
 
-    const [forgotPassword, { isLoading: sending }] = useForgotPasswordMutation();
-    const [verifyOtp, { isLoading: verifying }] = useVerifyOtpMutation();
-    const [resetPassword, { isLoading: resetting }] = useResetPasswordMutation();
-
-    /* ── Step 1: Request OTP ─────────────────────────────────────────── */
-    const handleSendOtp = async (e) => {
+    /* ── Step 1: Enter email ─────────────────────────────────────────── */
+    const handleContinue = (e) => {
         e.preventDefault();
-        if (!identifier) return toast.error('Please enter your email or mobile number.');
-        try {
-            const res = await forgotPassword({ identifier }).unwrap();
-            toast.success(res.message || 'OTP sent! Check your inbox or mobile device.');
-            setStep(1);
-        } catch (err) {
-            toast.error(err?.data?.message || 'Failed to send OTP. Please try again.');
-        }
+        if (!identifier.trim()) return toast.error('Please enter your email or mobile number.');
+        setStep(1);
     };
 
-    /* ── OTP box keyboard handling ────────────────────────────────────── */
-    const handleOtpChange = (value, idx) => {
-        if (!/^\d?$/.test(value)) return;
-        const next = [...otp];
-        next[idx] = value;
-        setOtp(next);
-        if (value && idx < 5) otpRefs.current[idx + 1]?.focus();
-    };
-
-    const handleOtpKeyDown = (e, idx) => {
-        if (e.key === 'Backspace' && !otp[idx] && idx > 0) {
-            otpRefs.current[idx - 1]?.focus();
-        }
-    };
-
-    const handleOtpPaste = (e) => {
-        const text = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-        if (text.length === 6) {
-            setOtp(text.split(''));
-            otpRefs.current[5]?.focus();
-        }
-    };
-
-    /* ── Step 2: Verify OTP ──────────────────────────────────────────── */
-    const handleVerifyOtp = async (e) => {
-        e.preventDefault();
-        const code = otp.join('');
-        if (code.length !== 6) return toast.error('Enter all 6 digits.');
-        try {
-            const res = await verifyOtp({ identifier, otp: code }).unwrap();
-            setResetToken(res.resetToken);
-            toast.success('OTP verified! Set your new password.');
-            setStep(2);
-        } catch (err) {
-            toast.error(err?.data?.message || 'OTP verification failed.');
-        }
-    };
-
-    /* ── Step 3: Reset Password ──────────────────────────────────────── */
+    /* ── Step 2: Reset Password ──────────────────────────────────────── */
     const handleResetPassword = async (e) => {
         e.preventDefault();
         if (newPassword.length < 8) return toast.error('Password must be at least 8 characters.');
         if (newPassword !== confirmPassword) return toast.error('Passwords do not match.');
         try {
-            await resetPassword({ resetToken, newPassword }).unwrap();
+            await resetPasswordDirect({ identifier: identifier.trim(), newPassword }).unwrap();
             toast.success('Password reset successfully! Please log in with your new password.');
             navigate('/auth/login');
         } catch (err) {
@@ -119,7 +66,7 @@ const ForgotPassword = () => {
     const strength = getStrength(newPassword);
 
     return (
-        <PageContainer title="Forgot Password — SAAN AI" description="Reset your password">
+        <PageContainer title="Forgot Password — EXAMORA" description="Reset your password">
             <Box
                 sx={{
                     minHeight: '100vh',
@@ -167,12 +114,12 @@ const ForgotPassword = () => {
 
                     {/* ── Step 0: Enter Email ─────────────────────────────────── */}
                     {step === 0 && (
-                        <Box component="form" onSubmit={handleSendOtp}>
+                        <Box component="form" onSubmit={handleContinue}>
                             <Typography variant="h5" fontWeight={700} textAlign="center" mb={0.5}>
                                 Forgot your password?
                             </Typography>
                             <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
-                                Enter your registered Email or Mobile Number and we'll send you a 6-digit OTP.
+                                Enter your registered Email or Mobile Number, then choose a new password.
                             </Typography>
 
                             <Typography variant="subtitle2" fontWeight={600} mb={0.5}>Email or Mobile Number</Typography>
@@ -198,14 +145,13 @@ const ForgotPassword = () => {
                                 variant="contained"
                                 fullWidth
                                 size="large"
-                                disabled={sending}
                                 sx={{
                                     borderRadius: '12px', height: 48, fontWeight: 700,
                                     background: 'linear-gradient(135deg,#6C63FF,#A855F7)',
                                     '&:hover': { background: 'linear-gradient(135deg,#5a52e0,#9333ea)' },
                                 }}
                             >
-                                {sending ? <CircularProgress size={22} color="inherit" /> : 'Send OTP'}
+                                Continue
                             </Button>
 
                             <Stack direction="row" justifyContent="center" mt={2}>
@@ -221,91 +167,8 @@ const ForgotPassword = () => {
                         </Box>
                     )}
 
-                    {/* ── Step 1: Enter OTP ───────────────────────────────────── */}
+                    {/* ── Step 1: New Password ─────────────────────────────────── */}
                     {step === 1 && (
-                        <Box component="form" onSubmit={handleVerifyOtp}>
-                            <Typography variant="h5" fontWeight={700} textAlign="center" mb={0.5}>
-                                Enter the OTP
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" textAlign="center" mb={1}>
-                                We sent a 6-digit code to
-                            </Typography>
-                            <Box display="flex" justifyContent="center" mb={3}>
-                                <Chip
-                                    label={identifier}
-                                    size="small"
-                                    icon={<IconMail size={14} />}
-                                    sx={{ bgcolor: 'rgba(108,99,255,0.08)', color: '#6C63FF', fontWeight: 600 }}
-                                />
-                            </Box>
-
-                            {/* 6-box OTP input */}
-                            <Stack direction="row" spacing={1} justifyContent="center" mb={3} onPaste={handleOtpPaste}>
-                                {otp.map((digit, idx) => (
-                                    <TextField
-                                        key={idx}
-                                        inputRef={(el) => (otpRefs.current[idx] = el)}
-                                        value={digit}
-                                        onChange={(e) => handleOtpChange(e.target.value, idx)}
-                                        onKeyDown={(e) => handleOtpKeyDown(e, idx)}
-                                        inputProps={{
-                                            maxLength: 1,
-                                            style: {
-                                                textAlign: 'center',
-                                                fontSize: '1.5rem',
-                                                fontWeight: 700,
-                                                padding: '12px 0',
-                                                width: 44,
-                                            },
-                                        }}
-                                        sx={{
-                                            width: 52,
-                                            '& .MuiOutlinedInput-root': {
-                                                borderRadius: '12px',
-                                                '&.Mui-focused fieldset': { borderColor: '#6C63FF', borderWidth: 2 },
-                                            },
-                                        }}
-                                    />
-                                ))}
-                            </Stack>
-
-                            <Button
-                                type="submit"
-                                variant="contained"
-                                fullWidth
-                                size="large"
-                                disabled={verifying}
-                                sx={{
-                                    borderRadius: '12px', height: 48, fontWeight: 700,
-                                    background: 'linear-gradient(135deg,#6C63FF,#A855F7)',
-                                    '&:hover': { background: 'linear-gradient(135deg,#5a52e0,#9333ea)' },
-                                    mb: 1.5,
-                                }}
-                            >
-                                {verifying ? <CircularProgress size={22} color="inherit" /> : 'Verify OTP'}
-                            </Button>
-
-                            <Stack direction="row" justifyContent="center" spacing={3}>
-                                <Typography
-                                    variant="body2"
-                                    sx={{ color: 'primary.main', cursor: 'pointer', fontWeight: 600 }}
-                                    onClick={() => { setOtp(['', '', '', '', '', '']); setStep(0); }}
-                                >
-                                    ← Change Email/Mobile
-                                </Typography>
-                                <Typography
-                                    variant="body2"
-                                    sx={{ color: 'primary.main', cursor: 'pointer', fontWeight: 600 }}
-                                    onClick={handleSendOtp}
-                                >
-                                    Resend OTP
-                                </Typography>
-                            </Stack>
-                        </Box>
-                    )}
-
-                    {/* ── Step 2: New Password ─────────────────────────────────── */}
-                    {step === 2 && (
                         <Box component="form" onSubmit={handleResetPassword}>
                             <Stack direction="row" alignItems="center" spacing={1} justifyContent="center" mb={0.5}>
                                 <IconShieldCheck size={22} color="#6C63FF" />
@@ -313,9 +176,24 @@ const ForgotPassword = () => {
                                     Set New Password
                                 </Typography>
                             </Stack>
-                            <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
+                            <Typography variant="body2" color="text.secondary" textAlign="center" mb={1}>
                                 Choose a strong password you haven't used before.
                             </Typography>
+                            <Stack direction="row" spacing={1} alignItems="center" justifyContent="center" mb={3}>
+                                <Chip
+                                    label={identifier}
+                                    size="small"
+                                    icon={<IconMail size={14} />}
+                                    sx={{ bgcolor: 'rgba(108,99,255,0.08)', color: '#6C63FF', fontWeight: 600 }}
+                                />
+                                <Typography
+                                    variant="body2"
+                                    sx={{ color: 'primary.main', cursor: 'pointer', fontWeight: 600 }}
+                                    onClick={() => setStep(0)}
+                                >
+                                    Change
+                                </Typography>
+                            </Stack>
 
                             {/* New password */}
                             <Typography variant="subtitle2" fontWeight={600} mb={0.5}>New Password</Typography>

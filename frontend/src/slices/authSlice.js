@@ -1,8 +1,24 @@
 import { createSlice } from '@reduxjs/toolkit';
+import { isTokenExpired, rememberCurrentPage, setSessionNotice } from 'src/utils/session';
+
+// Stored login from localStorage; an already-expired token is dropped so the app opens on the login page.
+const loadStoredUser = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem('userInfo'));
+    if (stored?.token && isTokenExpired(stored.token)) {
+      localStorage.removeItem('userInfo');
+      rememberCurrentPage();
+      setSessionNotice();
+      return null;
+    }
+    return stored || null;
+  } catch {
+    return null;
+  }
+};
 
 const initialState = {
-  //check if userifo present in local storage use it else null
-  userInfo: localStorage.getItem('userInfo') ? JSON.parse(localStorage.getItem('userInfo')) : null,
+  userInfo: loadStoredUser(),
 };
 
 const authSlice = createSlice({

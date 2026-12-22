@@ -1,22 +1,42 @@
 import mongoose from "mongoose";
 
+// Registration OTP. Keyed by mobile number; may be delivered by SMS and/or email.
+// The OTP itself is never stored — only its SHA-256 hash.
 const mobileOtpSchema = new mongoose.Schema({
     mobileNumber: {
         type: String,
         required: true,
     },
-    otp: {
+    email: {
+        type: String,
+        default: null,
+        lowercase: true,
+        trim: true,
+    },
+    otpHash: {
         type: String,
         required: true,
+    },
+    attempts: {
+        type: Number,
+        default: 0,
     },
     verified: {
         type: Boolean,
         default: false,
     },
+    verifiedAt: {
+        type: Date,
+        default: null,
+    },
     createdAt: {
         type: Date,
         default: Date.now,
-        expires: 600, // Document expires in 10 minutes (600 seconds)
+        // TTL kept at 600s (unchanged, so the existing Mongo index stays valid).
+        // On successful verification createdAt is refreshed, giving the user another
+        // 10 minutes to finish registration. Code-level expiry is also enforced in
+        // userController because the TTL monitor only runs about once a minute.
+        expires: 600,
     },
 });
 

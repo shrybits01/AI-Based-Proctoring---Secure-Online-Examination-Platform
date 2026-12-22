@@ -11,7 +11,7 @@ import {
 import { useSendChatMessageMutation } from 'src/slices/chatApiSlice';
 import { toast } from 'react-toastify';
 
-const SaanAIWidget = () => {
+const ExamoraWidget = () => {
     const [isOpen, setIsOpen] = useState(false);
     const [isMinimized, setIsMinimized] = useState(false);
     const [input, setInput] = useState('');
@@ -30,8 +30,8 @@ const SaanAIWidget = () => {
     useEffect(() => {
         if (isOpen && messages.length === 0) {
             const greeting = userInfo?.role === 'teacher'
-                ? `👋 **Hi Teacher! I'm SAAN Agent.** I can help you manage exams, analyze results, and monitor students. How can I assist you today?`
-                : `👋 **Hi ${userInfo?.name || 'there'}! I'm SAAN Agent.** I'm here to support you during your exams. Ask me about technical issues, rules, or results!`;
+                ? `👋 **Hi Teacher! I'm EXAMORA Agent.** I can help you manage exams, analyze results, and monitor students. How can I assist you today?`
+                : `👋 **Hi ${userInfo?.name || 'there'}! I'm EXAMORA Agent.** I'm here to support you during your exams. Ask me about technical issues, rules, or results!`;
             setMessages([{ role: 'bot', text: greeting }]);
         }
         scrollToBottom();
@@ -56,7 +56,7 @@ const SaanAIWidget = () => {
             setMessages((prev) => [...prev, { role: 'bot', text: res.reply }]);
         } catch (error) {
             console.error(error);
-            toast.error("SAAN Agent is having trouble connecting.");
+            toast.error("EXAMORA Agent is having trouble connecting.");
             setMessages((prev) => [...prev, { role: 'bot', text: "⚠️ I'm having trouble connecting right now. Please check your internet or try again later." }]);
         } finally {
             setIsTyping(false);
@@ -75,7 +75,7 @@ const SaanAIWidget = () => {
     return (
         <Box sx={{ position: 'fixed', bottom: 30, right: 30, zIndex: 9999 }}>
             {/* Toggle Button */}
-            <Tooltip title={isOpen ? "Close SAAN Assistant" : "Chat with SAAN Agent"} placement="left">
+            <Tooltip title={isOpen ? "Close EXAMORA Assistant" : "Chat with EXAMORA Agent"} placement="left">
                 <Fab
                     color="primary"
                     onClick={toggleChat}
@@ -117,7 +117,7 @@ const SaanAIWidget = () => {
                                 <IconRobot size={20} />
                             </Avatar>
                             <Box>
-                                <Typography variant="subtitle1" fontWeight={800} sx={{ lineHeight: 1.2 }}>SAAN Agent</Typography>
+                                <Typography variant="subtitle1" fontWeight={800} sx={{ lineHeight: 1.2 }}>EXAMORA Agent</Typography>
                                 <Typography variant="caption" sx={{ opacity: 0.8, display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                     <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#00D4AA' }} /> Online
                                 </Typography>
@@ -207,7 +207,7 @@ const SaanAIWidget = () => {
                             {/* Input Area */}
                             <Box sx={{ p: 2, display: 'flex', gap: 1 }}>
                                 <TextField
-                                    fullWidth size="small" placeholder="Ask Saan anything..."
+                                    fullWidth size="small" placeholder="Ask Examora anything..."
                                     value={input} onChange={(e) => setInput(e.target.value)}
                                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendMessage(); } }}
                                     sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px', fontSize: '0.85rem' } }}
@@ -231,4 +231,4 @@ const SaanAIWidget = () => {
     );
 };
 
-export default SaanAIWidget;
+export default ExamoraWidget;

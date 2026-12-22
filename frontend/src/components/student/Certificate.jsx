@@ -77,7 +77,7 @@ const Certificate = forwardRef(({ studentName, examName, percentage, date }, ref
                         <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '1px' }}>Date</Typography>
                     </Box>
                     <Box sx={{ textAlign: 'center', width: '200px' }}>
-                        <Typography variant="h6" fontWeight={700} sx={{ borderBottom: '1px solid #ccc', pb: 1, mb: 1, fontFamily: 'cursive', color: '#6C63FF' }}>SAAN AI</Typography>
+                        <Typography variant="h6" fontWeight={700} sx={{ borderBottom: '1px solid #ccc', pb: 1, mb: 1, fontFamily: 'cursive', color: '#6C63FF' }}>EXAMORA</Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '1px' }}>Platform</Typography>
                     </Box>
                 </Stack>

@@ -19,7 +19,8 @@ import * as React from 'react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import { useGetQuestionsQuery, useGetExamsQuery, useGetMySubmissionsQuery } from 'src/slices/examApiSlice';
+import { getNegativeMarks, formatMarks } from 'src/utils/negativeMarking';
+import { useGetExamsQuery, useGetMySubmissionsQuery } from 'src/slices/examApiSlice';
 import useBattery from 'src/hooks/useBattery';
 
 /* Hero image zoom animation */
@@ -42,12 +43,13 @@ const DescriptionAndInstructions = () => {
   const navigate = useNavigate();
 
   const { examId } = useParams();
-  const { data: questions } = useGetQuestionsQuery(examId);
   const { data: exams = [] } = useGetExamsQuery();
   const { data: submissions = [] } = useGetMySubmissionsQuery();
 
   const currentExam = exams.find((e) => e._id === examId);
-  const questionCount = questions ? questions.length : 0;
+  // Count from the exam list (server's questionCount). The questions themselves are only fetched on
+  // the test page, after the camera step and (Third Eye exams) the verified phone camera.
+  const questionCount = Number(currentExam?.questionCount ?? currentExam?.totalQuestions) || 0;
   const examDuration = currentExam?.duration || 0;
   const examName = currentExam?.examName || 'Exam';
 
@@ -158,7 +160,7 @@ const DescriptionAndInstructions = () => {
                 <ListItemText>
                   <Typography variant="body1">
                     {currentExam?.allowNegativeMarking ? (
-                      <>There is <strong>Negative Marking</strong> for wrong answers ({currentExam?.negativeMarks || 1} mark(s) deducted per wrong answer).</>
+                      <>There is <strong>Negative Marking</strong> for wrong answers ({formatMarks(getNegativeMarks(currentExam))} deducted per wrong answer).</>
                     ) : (
                       <>There is <strong>No Negative Marking</strong> for wrong answers.</>
                     )}

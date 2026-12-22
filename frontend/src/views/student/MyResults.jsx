@@ -11,6 +11,7 @@ import { Button } from '@mui/material';
 import { IconDownload, IconEye } from '@tabler/icons-react';
 import Certificate from 'src/components/student/Certificate';
 import { useNavigate } from 'react-router-dom';
+import { getSubmissionResult, formatScore } from 'src/utils/examResult';
 
 const MyResults = () => {
     const { userInfo } = useSelector((state) => state.auth);
@@ -23,9 +24,8 @@ const MyResults = () => {
 
     const handleDownloadCertificate = async (sub) => {
         setIsGenerating(true);
-        const percentageRaw = sub.percentage || 0;
-        const percentage = Number.isInteger(percentageRaw) ? percentageRaw : Number(percentageRaw).toFixed(2);
-        
+        const { percentage } = getSubmissionResult(sub);
+
         setCertData({
             studentName: userInfo.name,
             examName: sub.examId?.examName || 'Deleted Exam',
@@ -84,10 +84,8 @@ const MyResults = () => {
                 ) : (
                     <Grid container spacing={3}>
                         {submissions.map((sub, idx) => {
-                            const passThreshold = sub.totalQuestions > 0 ? Math.ceil((sub.totalQuestions * 40) / 100) : 0;
-                            const isPassed = sub.score >= passThreshold;
-                            const percentageRaw = sub.percentage || 0;
-                            const percentage = Number.isInteger(percentageRaw) ? percentageRaw : Number(percentageRaw).toFixed(2);
+                            // Server-stored result (pass mark per exam); legacy submissions fall back to 40%.
+                            const { score, totalMarks, percentage, passed: isPassed } = getSubmissionResult(sub);
 
                             return (
                                 <Grid item xs={12} sm={6} md={4} key={sub._id}>
@@ -158,7 +156,7 @@ const MyResults = () => {
                                                 </Box>
                                                 <Box>
                                                     <Typography variant="body1">
-                                                        Score: <strong>{Number.isInteger(sub.score) ? sub.score : Number(sub.score).toFixed(2)} / {sub.totalQuestions}</strong>
+                                                        Score: <strong>{formatScore(score)} / {totalMarks}</strong>
                                                     </Typography>
                                                     <Typography variant="body2" color="text.secondary">
                                                         Percentage: <strong>{percentage}%</strong>

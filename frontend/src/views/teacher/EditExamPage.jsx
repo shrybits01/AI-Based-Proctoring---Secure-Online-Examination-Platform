@@ -5,6 +5,7 @@ import ExamForm from './components/ExamForm';
 import { useFormik } from 'formik';
 import * as yup from 'yup';
 import { toast } from 'react-toastify';
+import { accessModeOf, assignmentPayload, warnUnmatchedAssignees } from 'src/utils/examAssignment';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useGetExamByIdQuery, useUpdateExamMutation } from '../../slices/examApiSlice.js';
 
@@ -15,7 +16,7 @@ const examValidationSchema = yup.object({
     .number()
     .typeError('Allowed Attempts must be a number')
     .integer('Allowed Attempts must be an integer')
-    .min(1, 'Allowed Attempts must be at least 1')
+    .min(0, 'Allowed Attempts cannot be negative')
     .required('Allowed Attempts is required'),
   totalQuestions: yup
     .number()
@@ -23,14 +24,45 @@ const examValidationSchema = yup.object({
     .integer('Total Number of Questions must be an integer')
     .positive('Total Number of Questions must be positive')
     .required('Total Number of Questions is required'),
+  questionsPerStudent: yup
+    .number()
+    .transform((value, original) => (original === '' || original === null ? null : value))
+    .nullable()
+    .typeError('Questions per Student must be a number')
+    .integer('Questions per Student must be a whole number')
+    .min(1, 'Questions per Student must be at least 1')
+    .test('not-above-bank', "Questions per Student can't be more than the question bank size", function (value) {
+      const bank = Number(this.parent.totalQuestions);
+      return value === null || value === undefined || !Number.isFinite(bank) || bank <= 0 || value <= bank;
+    }),
   duration: yup
     .number()
     .typeError('Exam Duration must be a number')
     .integer('Exam Duration must be an integer')
     .min(1, 'Exam Duration must be at least 1 minute')
     .required('Exam Duration is required'),
+  violationLimit: yup
+    .number()
+    .typeError('Violation limit must be a number')
+    .integer('Violation limit must be a whole number')
+    .min(1, 'Violation limit must be at least 1')
+    .max(20, 'Violation limit cannot exceed 20')
+    .required('Violation limit is required'),
+  negativeMarks: yup.mixed().when('allowNegativeMarking', {
+    is: true,
+    then: () => yup.number()
+      .typeError('Penalty marks must be a number')
+      .moreThan(0, 'Penalty marks must be greater than 0')
+      .required('Penalty marks are required'),
+    otherwise: (schema) => schema.notRequired(),
+  }),
   liveDate: yup.date().required('Live Date and Time is required'),
   deadDate: yup.date().required('Dead Date and Time is required'),
+  allowedUsers: yup.string().when('studentAccess', {
+    is: 'custom',
+    then: (schema) => schema.trim().required('Select at least one student, or choose All Students'),
+    otherwise: (schema) => schema.notRequired(),
+  }),
 });
 
 const EditExamPage = () => {
@@ -54,15 +86,17 @@ const EditExamPage = () => {
         examType: examData.examType || 'objective',
         allowedAttempts: examData.allowedAttempts || 1,
         totalQuestions: examData.totalQuestions || '',
+        questionsPerStudent: examData.questionsPerStudent ?? '',
         duration: examData.duration || '',
         liveDate: formatHtmlDateTime(examData.liveDate),
         deadDate: formatHtmlDateTime(examData.deadDate),
         requiresThirdEye: examData.requiresThirdEye || false,
+        violationLimit: examData.violationLimit || 3,
         allowNegativeMarking: examData.allowNegativeMarking || false,
         negativeMarks: examData.negativeMarks || 1,
         description: examData.description || '',
-        studentAccess: examData.allowedUsers && examData.allowedUsers.length > 0 ? 'custom' : 'all',
-        allowedUsers: examData.allowedUsers ? examData.allowedUsers.join(', ') : '',
+        studentAccess: accessModeOf(examData),
+        allowedUsers: accessModeOf(examData) === 'all' ? '' : examData.allowedUsers.join(', '),
       });
     }
   }, [examData]);
@@ -71,20 +105,17 @@ const EditExamPage = () => {
     enableReinitialize: true,
     initialValues: initialValues || {
       // Fallback empty structure while loading
-      examName: '', examType: 'objective', allowedAttempts: 1, totalQuestions: '', duration: '',
-      liveDate: '', deadDate: '', requiresThirdEye: false, allowNegativeMarking: false,
-      negativeMarks: 1, description: '', allowedUsers: '',
+      examName: '', examType: 'objective', allowedAttempts: 1, totalQuestions: '', questionsPerStudent: '', duration: '',
+      liveDate: '', deadDate: '', requiresThirdEye: false, violationLimit: 3, allowNegativeMarking: false,
+      negativeMarks: 1, description: '', studentAccess: 'all', allowedUsers: '',
     },
     validationSchema: examValidationSchema,
     onSubmit: async (values) => {
       try {
-        const payload = {
-          ...values,
-          allowedUsers: values.studentAccess === 'all' ? '' : values.allowedUsers,
-        };
-        delete payload.studentAccess;
-        await updateExam({ id: examId, ...payload }).unwrap();
+        const payload = { ...values, ...assignmentPayload(values) };
+        const res = await updateExam({ id: examId, ...payload }).unwrap();
         toast.success('Exam Updated successfully!');
+        warnUnmatchedAssignees(res);
         navigate('/dashboard');
       } catch (err) {
         toast.error(err?.data?.message || err.error || 'Failed to update exam');

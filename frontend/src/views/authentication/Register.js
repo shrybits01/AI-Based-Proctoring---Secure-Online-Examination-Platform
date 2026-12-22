@@ -8,7 +8,7 @@ import { useFormik } from 'formik';
 import * as yup from 'yup';
 import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
-import { useRegisterMutation } from './../../slices/usersApiSlice';
+import { useRegisterMutation, useUploadProfilePictureMutation } from './../../slices/usersApiSlice';
 import { setCredentials } from './../../slices/authSlice';
 import Loader from './Loader';
 
@@ -58,7 +58,7 @@ const REG_STARS = Array.from({ length: 55 }, (_, i) => ({
 /* ─── Schema ─────────────────────────────────────────────────────────── */
 const regSchema = yup.object({
   name: yup.string().required('Name is required'),
-  email: yup.string().email('Enter a valid email').required('Email is required'),
+  email: yup.string().trim().email('Enter a valid email').required('Email is required'),
   password: yup.string().min(6, 'Min 6 characters').required('Password is required'),
   confirmPassword: yup.string()
     .oneOf([yup.ref('password'), null], 'Passwords must match')
@@ -78,7 +78,7 @@ const regSchema = yup.object({
   mobileNumber: yup.string().required('Mobile Number is required'),
 });
 
-const regInitial = { name: '', email: '', password: '', confirmPassword: '', role: 'student', gender: '', universityId: '', teacherId: '', mobileNumber: '' };
+const regInitial = { name: '', email: '', password: '', confirmPassword: '', role: 'student', gender: '', universityId: '', teacherId: '', mobileNumber: '', profilePic: null };
 
 /* ─── Component ──────────────────────────────────────────────────────── */
 const Register = () => {
@@ -91,18 +91,48 @@ const Register = () => {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { userInfo } = useSelector((s) => s.auth);
-  const [register, { isLoading }] = useRegisterMutation();
+  const [register, { isLoading: isRegistering }] = useRegisterMutation();
+  const [uploadProfilePicture, { isLoading: isUploading }] = useUploadProfilePictureMutation();
+  const isLoading = isRegistering || isUploading;
 
   useEffect(() => { if (userInfo) navigate('/'); }, [navigate, userInfo]);
 
-  const handleSubmit = async ({ name, email, password, confirmPassword, role, gender, universityId, teacherId, mobileNumber }) => {
+  const handleSubmit = async ({
+    name, email, password, confirmPassword, role, gender, universityId,
+    teacherId, mobileNumber, profilePic,
+  }) => {
     if (password !== confirmPassword) {
       toast.error('Passwords do not match!');
       return;
     }
     try {
-      const res = await register({ name, email, password, role, gender, universityId, teacherId, mobileNumber }).unwrap();
-      dispatch(setCredentials({ ...res }));
+      const res = await register({
+        name,
+        email: email.trim().toLowerCase(),
+        password,
+        role,
+        gender,
+        universityId,
+        teacherId,
+        mobileNumber,
+      }).unwrap();
+
+      // The upload endpoint needs a logged-in user, so it runs after registration with the
+      // new token. A failed upload must not block sign-up; the user can retry in Account Settings.
+      let userData = { ...res };
+      if (profilePic) {
+        try {
+          const uploaded = await uploadProfilePicture({ file: profilePic, token: res.token }).unwrap();
+          const { imageUrl, message, ...user } = uploaded;
+          userData = user;
+        } catch (uploadErr) {
+          toast.warning(
+            `Account created, but the profile picture could not be uploaded (${uploadErr?.data?.message || 'upload failed'}). You can add it later in Account Settings.`
+          );
+        }
+      }
+
+      dispatch(setCredentials(userData));
       navigate('/');
     } catch (err) {
       toast.error(err?.data?.message || err.error);
@@ -110,7 +140,7 @@ const Register = () => {
   };
 
   return (
-    <PageContainer title="Register — SAAN AI" description="Create your account">
+    <PageContainer title="Register — EXAMORA" description="Create your account">
       <RegisterAnimStyles />
 
       <Box
@@ -213,7 +243,7 @@ const Register = () => {
                     backgroundClip: 'text', fontWeight: 600, letterSpacing: '0.08em', fontSize: '0.72rem',
                   }}
                 >
-                  JOIN THE SAAN AI PLATFORM
+                  JOIN THE EXAMORA PLATFORM
                 </Typography>
 
                 {/* Dark-styled form */}
@@ -268,7 +298,7 @@ const Register = () => {
               textAlign="center" variant="caption"
               color="rgba(255,255,255,0.18)" mt={2.5} display="block"
             >
-              By creating an account, you agree to SAAN AI's Terms & Privacy Policy
+              By creating an account, you agree to EXAMORA's Terms & Privacy Policy
             </Typography>
           </Box>
 
@@ -306,7 +336,7 @@ const Register = () => {
                 backgroundClip: 'text', lineHeight: 1.1,
               }}
             >
-              Join SAAN AI
+              Join EXAMORA
             </Typography>
             <Typography variant="h6" color="rgba(255,255,255,0.5)" mb={6} fontWeight={400}>
               Start your journey to smarter exams today

@@ -6,14 +6,29 @@ import {
 } from '@mui/material';
 import { IconArrowLeft, IconCheck, IconX, IconDownload } from '@tabler/icons-react';
 import PageContainer from 'src/components/container/PageContainer';
-import { useGetSubmissionByIdQuery } from 'src/slices/examApiSlice';
+import { useGetSubmissionByIdQuery, useGradeSubmissionAnswerMutation } from 'src/slices/examApiSlice';
 import html2pdf from 'html2pdf.js';
+import { toast } from 'react-toastify';
+import { roundMarks } from 'src/utils/negativeMarking';
+import {
+    getSubmissionResult, getAnswerStatus, getSelectedOptionIds, findAnswerForQuestion, formatScore,
+} from 'src/utils/examResult';
 
 const SubmissionDetail = () => {
     const { submissionId } = useParams();
     const navigate = useNavigate();
     const { data: submission, isLoading, isError } = useGetSubmissionByIdQuery(submissionId);
+    const [gradeAnswer, { isLoading: isGrading }] = useGradeSubmissionAnswerMutation();
     const reportRef = useRef();
+
+    const handleGrade = async (questionId, verdict) => {
+        try {
+            await gradeAnswer({ submissionId, questionId, verdict }).unwrap();
+            toast.success(`Answer marked ${verdict}. Score updated.`);
+        } catch (err) {
+            toast.error(err?.data?.message || 'Could not save the grade.');
+        }
+    };
 
     if (isLoading) {
         return (
@@ -32,7 +47,8 @@ const SubmissionDetail = () => {
         );
     }
 
-    const { examId: exam, studentId: student, answers, score, totalQuestions, percentage } = submission;
+    const { examId: exam, studentId: student, answers = [] } = submission;
+    const { score, totalMarks, percentage, passed, passingPercentage, pendingReviewCount } = getSubmissionResult(submission);
 
     if (!exam || !exam.questions) {
         return (
@@ -76,8 +92,13 @@ const SubmissionDetail = () => {
                         UID: <span style={{ color: '#6C63FF' }}>{student.universityId || student._id}</span>
                     </Typography>
                     <Typography variant="subtitle1" color="textSecondary">
-                        Exam: {exam.examName} | Score: {score}/{totalQuestions} ({percentage}%)
+                        Exam: {exam.examName} | Score: {formatScore(score)}/{totalMarks} ({percentage}%) | {passed ? 'PASSED' : 'FAILED'} (pass mark {passingPercentage}%)
                     </Typography>
+                    {pendingReviewCount > 0 && (
+                        <Typography variant="body2" color="warning.main" fontWeight={700}>
+                            {pendingReviewCount} subjective answer(s) need your review.
+                        </Typography>
+                    )}
                     <Box mt={1}>
                         <Chip
                             label={`Trust Score: ${submission.trustScore ?? 100}%`}
@@ -86,6 +107,9 @@ const SubmissionDetail = () => {
                             sx={{ fontWeight: 700, fontSize: '1rem', p: 1 }}
                         />
                     </Box>
+                    <Typography variant="body2" color="textSecondary" mt={1}>
+                        Third Eye disconnects: {submission.cheatingViolations?.thirdEyeDisconnectCount ?? 0}
+                    </Typography>
                 </Box>
                 <Button
                     variant="contained"
@@ -105,14 +129,16 @@ const SubmissionDetail = () => {
             <Box ref={reportRef} sx={{ bgcolor: '#fff', p: 1 }}>
                 <Stack spacing={3}>
                     {exam.questions
-                        .map((q, originalIdx) => ({ q, originalIdx }))
-                        .filter(({ q, originalIdx }) => {
-                            const studentAnswer = answers.find(a => a.questionIndex === originalIdx);
-                            return q.type === 'subjective' ? !!studentAnswer?.answerText : !!studentAnswer?.selectedOptionId;
-                        })
-                        .map(({ q, originalIdx }) => {
-                            const studentAnswer = answers.find(a => a.questionIndex === originalIdx);
-                            const isCorrect = studentAnswer?.isCorrect;
+                        // Match by questionId — questionIndex is the student's shuffled position.
+                        .map((q, originalIdx) => ({ q, originalIdx, studentAnswer: findAnswerForQuestion(answers, q._id) }))
+                        .filter(({ studentAnswer }) => getAnswerStatus(studentAnswer) !== 'unattempted')
+                        .map(({ q, originalIdx, studentAnswer }) => {
+                            const status = getAnswerStatus(studentAnswer);
+                            const isCorrect = status === 'correct';
+                            const isPending = status === 'pending';
+                            const selectedIds = getSelectedOptionIds(studentAnswer);
+                            const marks = roundMarks(studentAnswer?.marksAwarded);
+                            const statusColor = isPending ? '#F59E0B' : isCorrect ? '#00D4AA' : '#FF6B6B';
 
                             return (
                                 <Card key={originalIdx} sx={{ borderRadius: '15px', boxShadow: 2, border: '1px solid #f0f0f0' }}>
@@ -125,6 +151,11 @@ const SubmissionDetail = () => {
                                                 <Typography variant="h6" fontWeight={700} gutterBottom>
                                                     {q.question}
                                                 </Typography>
+                                                {studentAnswer?.maxMarks !== undefined && (
+                                                    <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                                                        Marks: {marks > 0 ? '+' : ''}{marks} / {studentAnswer.maxMarks}
+                                                    </Typography>
+                                                )}
 
                                                 {q.type === 'subjective' ? (
                                                     <Box mt={2}>
@@ -144,18 +175,41 @@ const SubmissionDetail = () => {
                                                             p={2} 
                                                             mb={2} 
                                                             borderRadius={2} 
-                                                            border={`2px solid ${studentAnswer?.isCorrect ? '#00D4AA' : '#FF6B6B'}`} 
-                                                            bgcolor={studentAnswer?.isCorrect ? 'rgba(0,212,170,0.05)' : 'rgba(255,107,107,0.05)'}
+                                                            border={`2px solid ${statusColor}`}
+                                                            bgcolor={`${statusColor}0D`}
                                                         >
                                                             <Typography>{studentAnswer?.answerText || <Box component="span" fontStyle="italic" color="#999">Left blank</Box>}</Typography>
                                                             <Box display="flex" justifyContent="flex-end" mt={1}>
-                                                                {studentAnswer?.isCorrect ? (
+                                                                {isPending ? (
+                                                                    <Typography variant="caption" color="warning.main" fontWeight={700}>Pending Review</Typography>
+                                                                ) : isCorrect ? (
                                                                     <Typography variant="caption" color="success.main" fontWeight={700}>Correct Concept</Typography>
                                                                 ) : (
                                                                     <Typography variant="caption" color="error.main" fontWeight={700}>Incorrect Concept</Typography>
                                                                 )}
                                                             </Box>
                                                         </Box>
+                                                        {/* Teacher grading (pending answers, or overriding exact/AI verdicts) */}
+                                                        <Stack direction="row" spacing={1} mb={2} justifyContent="flex-end" data-html2canvas-ignore="true">
+                                                            <Button
+                                                                size="small"
+                                                                variant={isCorrect ? 'contained' : 'outlined'}
+                                                                color="success"
+                                                                disabled={isGrading || isCorrect}
+                                                                onClick={() => handleGrade(q._id, 'correct')}
+                                                            >
+                                                                Mark correct
+                                                            </Button>
+                                                            <Button
+                                                                size="small"
+                                                                variant={status === 'incorrect' ? 'contained' : 'outlined'}
+                                                                color="error"
+                                                                disabled={isGrading || status === 'incorrect'}
+                                                                onClick={() => handleGrade(q._id, 'incorrect')}
+                                                            >
+                                                                Mark incorrect
+                                                            </Button>
+                                                        </Stack>
                                                         <Typography variant="body2" color="text.secondary" mb={1}>Expected Answer:</Typography>
                                                         <Box p={2} borderRadius={2} border="1px solid rgba(0,212,170,0.3)" bgcolor="rgba(0,212,170,0.05)">
                                                             <Typography>{q.correctAnswerText || 'N/A'}</Typography>
@@ -164,8 +218,8 @@ const SubmissionDetail = () => {
                                                 ) : (
                                                     <Stack spacing={1} mt={2}>
                                                         {q.options && q.options.map((opt) => {
-                                                            const isStudentSelected = studentAnswer?.selectedOptionId === opt._id;
-                                                            const isCorrectOption = opt.isCorrect;
+                                                            const isStudentSelected = selectedIds.includes(String(opt._id));
+                                                            const isCorrectOption = opt.isCorrect === true || opt.isCorrect === 'true';
 
                                                             let bgColor = 'transparent';
                                                             let borderColor = 'rgba(0,0,0,0.1)';

@@ -27,20 +27,37 @@ export default function MultipleChoiceQuestion({
   }
 
   const currentQuestion = questions[currentQuestionIndex];
+  const isMultipleCorrect = currentQuestion?.type === 'multiple_correct';
   const selectedOptionId = selectedAnswers[currentQuestionIndex];
+  const selectedOptionIds = Array.isArray(selectedAnswers[currentQuestionIndex])
+    ? selectedAnswers[currentQuestionIndex]
+    : [];
   const isMarked = questionStatus[currentQuestionIndex]?.markedForReview;
 
   const handleOptionChange = (optionId) => {
-    setSelectedAnswers((prev) => ({
-      ...prev,
-      [currentQuestionIndex]: optionId,
-    }));
+    let nextSelected = [];
 
-    // mark as answered
+    if (isMultipleCorrect) {
+      nextSelected = selectedOptionIds.includes(optionId)
+        ? selectedOptionIds.filter((id) => id !== optionId)
+        : [...selectedOptionIds, optionId];
+
+      setSelectedAnswers((prev) => ({
+        ...prev,
+        [currentQuestionIndex]: nextSelected,
+      }));
+    } else {
+      nextSelected = [optionId];
+      setSelectedAnswers((prev) => ({
+        ...prev,
+        [currentQuestionIndex]: optionId,
+      }));
+    }
+
     const updatedStatus = [...questionStatus];
     updatedStatus[currentQuestionIndex] = {
       ...updatedStatus[currentQuestionIndex],
-      answered: true,
+      answered: nextSelected.length > 0,
     };
     setQuestionStatus(updatedStatus);
   };
@@ -140,7 +157,9 @@ export default function MultipleChoiceQuestion({
               />
             ) : (
               currentQuestion.options.map((option) => {
-                const isSelected = selectedOptionId === option._id;
+                const isSelected = isMultipleCorrect
+                  ? selectedOptionIds.includes(option._id)
+                  : selectedOptionId === option._id;
 
               return (
                 <Box

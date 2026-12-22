@@ -19,8 +19,11 @@ import {
   bulkImportQuestions,
   csvImportQuestions,
   clearExamQuestions,
+  deleteQuestion,
+  gradeSubmissionAnswer,
 } from "../controllers/examController.js";
 import { parseQuestionsFromText } from "../controllers/aiController.js";
+import { createThirdEyeSession, verifyThirdEyeSession } from "../controllers/thirdEyeController.js";
 import protect, { isTeacher, isStudent } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
@@ -37,12 +40,18 @@ router.post("/csv-import",  protect, isTeacher, csvImportQuestions);
 router.post("/ai-parse", protect, isTeacher, parseQuestionsFromText);
 router.get("/questions/:examId", protect, getQuestions);
 router.delete("/questions/:id", protect, isTeacher, clearExamQuestions);
+router.delete("/questions/:examId/:questionId", protect, isTeacher, deleteQuestion);
+
+// Third Eye (phone room camera) session; the phone's heartbeat route is public, in server.js
+router.post("/third-eye/session", protect, isStudent, createThirdEyeSession);
+router.post("/third-eye/verify", protect, isStudent, verifyThirdEyeSession);
 
 // submission endpoints
 router.post("/submit", protect, isStudent, submitExam);
 router.get("/analytics/:examId", protect, isTeacher, getExamAnalytics);
 router.get("/submissions/:examId", protect, isTeacher, getExamSubmissions);
 router.get("/submission/:id", protect, getSubmissionById);
+router.put("/submission/:id/grade", protect, isTeacher, gradeSubmissionAnswer);
 router.get("/submission/:examId/:studentId", protect, isTeacher, getStudentSubmission);
 router.get("/my-submissions", protect, isStudent, getMySubmissions);
 

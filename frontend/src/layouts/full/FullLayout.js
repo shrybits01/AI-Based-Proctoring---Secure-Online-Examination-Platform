@@ -4,7 +4,7 @@ import { Outlet } from 'react-router-dom';
 
 import Header from './header/Header';
 import Sidebar from './sidebar/Sidebar';
-import SaanAIWidget from 'src/components/chat/SaanAIWidget';
+import ExamoraWidget from 'src/components/chat/ExamoraWidget';
 
 const MainWrapper = styled('div')(() => ({
   display: 'flex',
@@ -52,7 +52,7 @@ const FullLayout = () => {
           </Box>
         </Container>
       </PageWrapper>
-      <SaanAIWidget />
+      <ExamoraWidget />
     </MainWrapper>
   );
 };

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { styled, Box, Typography } from '@mui/material';
-import logoImg from 'src/assets/images/logos/saan-logo.svg';
+import logoImg from 'src/assets/images/logos/examora-logo.svg';
 
 const LinkStyled = styled(Link)(() => ({
   height: '70px',
@@ -25,7 +25,7 @@ const Logo = () => {
         <Box
           component="img"
           src={logoImg}
-          alt="ExamPortal Logo"
+          alt="EXAMORA Logo"
           sx={{
             width: 40,
             height: 40,
@@ -33,7 +33,7 @@ const Logo = () => {
             flexShrink: 0,
           }}
         />
-        {/* Wordmark: SAAN AI */}
+        {/* Wordmark: EXAMORA */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           <Typography
             sx={{
@@ -45,7 +45,7 @@ const Logo = () => {
               userSelect: 'none',
             }}
           >
-            SAAN
+            EXAM
           </Typography>
           <Typography
             sx={{
@@ -60,7 +60,7 @@ const Logo = () => {
               userSelect: 'none',
             }}
           >
-            AI
+            ORA
           </Typography>
         </Box>
       </Box>

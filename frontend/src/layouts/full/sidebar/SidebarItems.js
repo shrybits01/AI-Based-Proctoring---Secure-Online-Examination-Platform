@@ -8,7 +8,8 @@ import { useSelector, useDispatch } from 'react-redux';
 import { logout } from '../../../slices/authSlice';
 import { useLogoutMutation } from '../../../slices/usersApiSlice';
 
-const SidebarItems = () => {
+// onItemClick: called after any item is clicked (the mobile drawer uses it to close itself).
+const SidebarItems = ({ onItemClick }) => {
   const { userInfo } = useSelector((state) => state.auth);
   const { pathname } = useLocation();
   const pathDirect = pathname;
@@ -20,6 +21,7 @@ const SidebarItems = () => {
   const userRole = userInfo?.role?.toLowerCase();
 
   const handleLogout = async () => {
+    onItemClick?.();
     try {
       await logoutApiCall().unwrap();
     } catch (err) { /* silent */ }
@@ -80,7 +82,7 @@ const SidebarItems = () => {
             );
           } else {
             // 6. RENDER REMAINING ITEMS
-            return <NavItem item={item} key={item.id} pathDirect={pathDirect} />;
+            return <NavItem item={item} key={item.id} pathDirect={pathDirect} onClick={onItemClick} />;
           }
         })}
       </List>

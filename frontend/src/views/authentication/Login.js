@@ -13,9 +13,10 @@ import { useLoginMutation } from './../../slices/usersApiSlice';
 import { setCredentials } from './../../slices/authSlice';
 import { toast } from 'react-toastify';
 import Loader from './Loader';
+import { takeSessionNotice } from 'src/utils/session';
 
 const userValidationSchema = yup.object({
-  email: yup.string().required('Username or Email is required'),
+  email: yup.string().trim().email('Enter a valid email').required('Email is required'),
   password: yup.string().min(2).required('Password is required'),
 });
 const initialUserValues = { email: '', password: '' };
@@ -32,9 +33,11 @@ const Login = () => {
   const { userInfo } = useSelector((state) => state.auth);
   const [login, { isLoading }] = useLoginMutation();
 
+  // Explain why the user landed here after a session ended (expired login).
   useEffect(() => {
-    if (userInfo) navigate('/');
-  }, [navigate, userInfo]);
+    const notice = takeSessionNotice();
+    if (notice) toast.info(notice, { toastId: 'session-ended' });
+  }, []);
 
   const handleSubmit = async ({ email, password }) => {
     try {
@@ -45,12 +48,12 @@ const Login = () => {
       if (redir) { localStorage.removeItem('redirectLocation'); navigate(redir.pathname); }
       else navigate('/');
     } catch (err) {
-      toast.error(err?.data?.message || err.error);
+      toast.error(err?.data?.message || err?.error || 'Login failed. Check your email and password.');
     }
   };
 
   return (
-    <PageContainer title="Login — SAAN AI" description="Sign in to your account">
+    <PageContainer title="Login — EXAMORA" description="Sign in to your account">
       <Box
         sx={{
           minHeight: '100vh',
@@ -71,8 +74,13 @@ const Login = () => {
             Welcome back
           </Typography>
           <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
-            Sign in to your SAAN AI account
+            Sign in to your EXAMORA account
           </Typography>
+          {userInfo && (
+            <Typography variant="body2" color="text.secondary" textAlign="center" mb={2}>
+              Currently signed in as {userInfo.email}. Signing in will switch accounts.
+            </Typography>
+          )}
 
           <AuthLogin
             formik={formik}
@@ -80,7 +88,7 @@ const Login = () => {
             subtitle={
               <Stack direction="row" spacing={1} justifyContent="center" mt={3}>
                 <Typography color="text.secondary" variant="body2">
-                  New to SAAN AI?
+                  New to EXAMORA?
                 </Typography>
                 <Typography
                   component={Link}

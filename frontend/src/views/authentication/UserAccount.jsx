@@ -1,13 +1,18 @@
-import React from 'react';
-import { Grid, Box, Card, Typography } from '@mui/material';
+import React, { useRef } from 'react';
+import { Grid, Box, Card, Typography, Avatar, Button, Stack, CircularProgress } from '@mui/material';
 import PageContainer from 'src/components/container/PageContainer';
 import { useFormik } from 'formik';
 import * as yup from 'yup';
 
 import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
-import { useUpdateUserMutation } from '../../slices/usersApiSlice';
+import { useUpdateUserMutation, useUploadProfilePictureMutation } from '../../slices/usersApiSlice';
 import { setCredentials } from '../../slices/authSlice';
+import {
+  ALLOWED_PROFILE_PIC_TYPES,
+  getProfilePicSrc,
+  validateProfilePicFile,
+} from '../../utils/profilePicture';
 import AuthUpdate from './auth/AuthUpdate';
 
 // Password is OPTIONAL on update — only validate if user types something
@@ -18,6 +23,10 @@ const userValidationSchema = yup.object({
   password: yup
     .string('Enter your new password')
     .test('min-if-filled', 'Password must be at least 6 characters', (val) => !val || val.length >= 6),
+  currentPassword: yup.string().when('password', {
+    is: (password) => Boolean(password),
+    then: (schema) => schema.required('Current password is required to change your password'),
+  }),
   confirm_password: yup
     .string()
     .test('passwords-match', 'Passwords must match', function (val) {
@@ -42,6 +51,7 @@ const UserAccount = () => {
   const initialUserValues = {
     name: userInfo?.name || '',
     email: userInfo?.email || '',
+    currentPassword: '',
     password: '',           // always blank — user must type a new password to change it
     confirm_password: '',
     role: userInfo?.role || 'student',
@@ -59,8 +69,54 @@ const UserAccount = () => {
 
   const dispatch = useDispatch();
   const [updateProfile] = useUpdateUserMutation();
+  const [uploadProfilePicture, { isLoading: isUploadingPic }] = useUploadProfilePictureMutation();
+  const fileInputRef = useRef(null);
 
-  const handleSubmit = async ({ name, email, password, confirm_password, role, universityId, teacherId }) => {
+  const handlePictureSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow re-selecting the same file later
+    if (!file) return;
+
+    const problem = validateProfilePicFile(file);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    try {
+      const res = await uploadProfilePicture({ file }).unwrap();
+      const { imageUrl, message, ...user } = res;
+      dispatch(setCredentials(user));
+      toast.success('Profile picture updated');
+    } catch (err) {
+      toast.error(err?.data?.message || 'Could not upload the picture');
+    }
+  };
+
+  const pictureSection = (
+    <Stack direction="row" spacing={2} alignItems="center" justifyContent="center" mb={3}>
+      <Avatar src={getProfilePicSrc(userInfo)} alt={userInfo?.name || 'Profile'} sx={{ width: 64, height: 64 }} />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={ALLOWED_PROFILE_PIC_TYPES.join(',')}
+        hidden
+        onChange={handlePictureSelected}
+      />
+      <Button
+        variant="outlined"
+        size="small"
+        onClick={() => fileInputRef.current?.click()}
+        disabled={isUploadingPic}
+        startIcon={isUploadingPic ? <CircularProgress size={16} /> : null}
+      >
+        {isUploadingPic ? 'Uploading…' : 'Change picture'}
+      </Button>
+    </Stack>
+  );
+
+  const handleSubmit = async ({ name, email, currentPassword, password, confirm_password, universityId, teacherId }) => {
+    // Role is not editable: always use the stored role, never a form value.
+    const role = userInfo?.role || 'student';
     // Only include password in payload if the user actually typed one
     if (password && password !== confirm_password) {
       toast.error('Passwords do not match');
@@ -72,7 +128,6 @@ const UserAccount = () => {
         _id: userInfo._id,
         name,
         email,
-        role,
         universityId: role === 'student' ? universityId : null,
         teacherId: role === 'teacher' ? teacherId : null,
       };
@@ -80,6 +135,7 @@ const UserAccount = () => {
       // Only attach password if the user typed a new one
       if (password) {
         payload.password = password;
+        payload.currentPassword = currentPassword;
       }
 
       const res = await updateProfile(payload).unwrap();
@@ -88,6 +144,7 @@ const UserAccount = () => {
       formik.resetForm({
         values: {
           ...formik.values,
+          currentPassword: '',
           password: '',
           confirm_password: '',
         },
@@ -129,6 +186,7 @@ const UserAccount = () => {
               <AuthUpdate
                 formik={formik}
                 onSubmit={handleSubmit}
+                subtext={pictureSection}
                 title={
                   <Typography variant="h3" textAlign="center" color="textPrimary" mb={1}>
                     Update Account Info

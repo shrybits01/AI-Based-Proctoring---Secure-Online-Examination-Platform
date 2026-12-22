@@ -1,11 +1,10 @@
-import dotenv from "dotenv";
+import "./config/env.js"; // must stay the first import: loads .env before any other module runs
 import path from "path";
 import { fileURLToPath } from "url";
 import net from "net"; // Import the net module
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, ".env") });
 
 // Function to check for missing environment variables
 const checkEnvVariables = () => {
@@ -39,6 +38,7 @@ checkEnvVariables(); // Run the check at startup
 import express from "express";
 import http from "http";
 import os from "os";
+import dns from "dns";
 import cors from "cors";
 import compression from "compression";
 import { ExpressPeerServer } from "peer";
@@ -46,6 +46,7 @@ import connectDB from "./config/db.js";
 import userRoutes from "./routes/userRoutes.js";
 import examRoutes from "./routes/examRoutes.js";
 import chatRoutes from "./routes/chatRoutes.js";
+import { thirdEyeHeartbeat } from "./controllers/thirdEyeController.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 
 // Connect to the database
@@ -63,23 +64,96 @@ app.use(express.json());
 app.use("/api/users", userRoutes);
 app.use("/api/users/exam", examRoutes);
 app.use("/api/chat", chatRoutes);
+// Third Eye phone heartbeat: public (the phone isn't logged in); the QR token is the credential.
+app.post("/api/third-eye/heartbeat", thirdEyeHeartbeat);
 
 // Health-check / test route
 app.get("/", (req, res) => {
   res.send("Server running successfully");
 });
 
-// Local IP route (for QR code generation so phones can connect)
-app.get("/api/config/ip", (req, res) => {
-  const interfaces = os.networkInterfaces();
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name]) {
-      if (iface.family === "IPv4" && !iface.internal) {
-        return res.json({ ip: iface.address });
-      }
-    }
+// Third Eye phone access over HTTPS (LAN proxy :3443 + Cloudflare tunnel, scripts/phone-access.mjs).
+// The root `npm run dev` starts them itself (THIRD_EYE_ACCESS=external). When the backend runs on
+// its own in development (`cd backend; npm run dev`), start them here, else the QR would fall back
+// to http://<LAN-IP>:3000 and the phone browser refuses the camera.
+let phoneHttpsServer = null;
+if (process.env.THIRD_EYE_ACCESS !== "external" && process.env.NODE_ENV !== "production") {
+  try {
+    const { startPhoneAccess } = await import("../scripts/phone-access.mjs");
+    const root = path.resolve(__dirname, "..");
+    const access = startPhoneAccess({ root, frontend: path.join(root, "frontend") });
+    phoneHttpsServer = access.httpsServer;
+    if (access.tunnelMetrics) process.env.THIRD_EYE_TUNNEL_METRICS = access.tunnelMetrics;
+  } catch (error) {
+    console.warn(`[third-eye] phone HTTPS access not started: ${error.message}`);
   }
-  res.json({ ip: "localhost" });
+}
+const getPhoneHttpsPort = () => {
+  if (phoneHttpsServer) return phoneHttpsServer.listening ? phoneHttpsServer.address().port : null;
+  if (process.env.THIRD_EYE_ACCESS === "external") return Number(process.env.THIRD_EYE_HTTPS_PORT) || null;
+  return null;
+};
+
+// Public HTTPS URL for the Third Eye QR (phones only allow the camera on HTTPS pages).
+// PUBLIC_APP_URL (e.g. your own tunnel/domain) wins; otherwise ask the Cloudflare quick tunnel
+// started by `npm run dev` (scripts/dev.mjs passes its metrics address in THIRD_EYE_TUNNEL_METRICS).
+const getPublicAppUrl = async () => {
+  const configured = (process.env.PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+  if (/^https:\/\//i.test(configured)) return configured;
+  const metrics = process.env.THIRD_EYE_TUNNEL_METRICS;
+  if (!metrics) return null;
+  try {
+    const response = await fetch(`http://${metrics}/quicktunnel`, { signal: AbortSignal.timeout(1500) });
+    if (!response.ok) return null;
+    const { hostname } = await response.json();
+    if (!hostname) return null;
+    // Cloudflare sometimes hands out a quick-tunnel name that never gets DNS (error 1016);
+    // only offer the tunnel once its name resolves, else the QR uses the LAN HTTPS port.
+    await dns.promises.resolve4(hostname);
+    return `https://${hostname}`;
+  } catch {
+    return null; // tunnel still starting or not running: fall back to the LAN address
+  }
+};
+
+// Local IP route (for QR code generation so phones can connect)
+app.get("/api/config/ip", async (req, res) => {
+  const publicUrl = await getPublicAppUrl();
+  // LAN HTTPS proxy for the phone (scripts/phone-https.mjs, started by `npm run dev`).
+  const phoneHttpsPort = getPhoneHttpsPort();
+  const excludedAdapter = /vEthernet|VirtualBox|VMware|WSL|Hyper-V|Loopback|Tailscale|ZeroTier|VPN/i;
+  const getAddressPriority = (address) => {
+    const octets = address.split(".").map(Number);
+    if (octets[0] === 192 && octets[1] === 168) return 0;
+    if (octets[0] === 10) return 1;
+    if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return 2;
+    return 3;
+  };
+
+  try {
+    const interfaces = os.networkInterfaces() || {};
+    const candidates = Object.entries(interfaces)
+      .filter(([name]) => !excludedAdapter.test(name))
+      .flatMap(([name, addresses]) => (addresses || [])
+        .filter((iface) => iface && iface.family === "IPv4" && !iface.internal)
+        .map((iface) => ({
+          ip: iface.address,
+          interface: name,
+          priority: getAddressPriority(iface.address),
+        })))
+      .sort((a, b) => a.priority - b.priority)
+      .map(({ ip, interface: interfaceName }) => ({ ip, interface: interfaceName }));
+
+    res.json({
+      ip: candidates[0]?.ip || "localhost",
+      candidates,
+      publicUrl,
+      phoneHttpsPort,
+    });
+  } catch (error) {
+    console.error("Could not inspect network interfaces for Third Eye:", error);
+    res.json({ ip: "localhost", candidates: [], publicUrl, phoneHttpsPort });
+  }
 });
 
 // ── Server & PeerJS Initialization ───────────────────────────────────────────

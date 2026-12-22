@@ -1,10 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Box, Typography, Button, Select, MenuItem } from '@mui/material';
 import CustomTextField from '../../../components/forms/theme-elements/CustomTextField';
+import PasswordToggleAdornment from '../../../components/forms/PasswordToggleAdornment';
 import { Stack } from '@mui/system';
 
 const AuthUpdate = ({ formik, title, subtitle, subtext }) => {
   const { values, errors, touched, handleBlur, handleChange, handleSubmit } = formik;
+  const [show, setShow] = useState({ current: false, password: false, confirm: false });
+  const toggle = (key) => () => setShow((s) => ({ ...s, [key]: !s[key] }));
+  const eye = (key) => ({
+    endAdornment: <PasswordToggleAdornment visible={show[key]} onToggle={toggle(key)} />,
+  });
   return (
     <>
       {title ? (
@@ -54,6 +60,26 @@ const AuthUpdate = ({ formik, title, subtitle, subtext }) => {
             fullWidth
           />
 
+          {/* Password change */}
+          <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="currentPassword" mb="5px" mt="25px">
+            Current Password <Typography component="span" variant="caption" color="text.secondary">(required to change password)</Typography>
+          </Typography>
+          <CustomTextField
+            id="currentPassword"
+            name="currentPassword"
+            type={show.current ? 'text' : 'password'}
+            InputProps={eye('current')}
+            variant="outlined"
+            placeholder="Enter current password"
+            value={values.currentPassword}
+            onChange={handleChange}
+            onBlur={handleBlur}
+            error={touched.currentPassword && errors.currentPassword ? true : false}
+            helperText={touched.currentPassword && errors.currentPassword ? errors.currentPassword : null}
+            fullWidth
+            autoComplete="current-password"
+          />
+
           {/* New Password (optional) */}
           <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="password" mb="5px" mt="25px">
             New Password <Typography component="span" variant="caption" color="text.secondary">(leave blank to keep current)</Typography>
@@ -61,7 +87,8 @@ const AuthUpdate = ({ formik, title, subtitle, subtext }) => {
           <CustomTextField
             id="password"
             name="password"
-            type="password"
+            type={show.password ? 'text' : 'password'}
+            InputProps={eye('password')}
             variant="outlined"
             placeholder="Enter new password (optional)"
             value={values.password}
@@ -82,7 +109,8 @@ const AuthUpdate = ({ formik, title, subtitle, subtext }) => {
               <CustomTextField
                 id="confirm_password"
                 name="confirm_password"
-                type="password"
+                type={show.confirm ? 'text' : 'password'}
+                InputProps={eye('confirm')}
                 autoComplete="new-password"
                 variant="outlined"
                 placeholder="Re-enter new password"
@@ -101,10 +129,11 @@ const AuthUpdate = ({ formik, title, subtitle, subtext }) => {
           <Typography variant="subtitle1" fontWeight={600} component="label" htmlFor="role" mb="5px" mt="25px">
             Role
           </Typography>
+          {/* Read-only: the role is set at registration and the server ignores changes. */}
           <Select
             id="role"
             name="role"
-            required
+            disabled
             displayEmpty
             value={values.role}
             onChange={handleChange}

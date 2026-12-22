@@ -7,13 +7,24 @@ import {
     IconBook, IconChartBar, IconTrophy, IconCalendarEvent,
     IconClockHour4, IconTrash, IconClock, IconCalendar, IconHelp, IconEdit
 } from '@tabler/icons-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import PageContainer from 'src/components/container/PageContainer';
 import { useSelector } from 'react-redux';
 import { useGetMySubmissionsQuery, useGetExamsQuery, useDeleteExamMutation } from 'src/slices/examApiSlice';
 import { startCase } from 'lodash';
+import { getSubmissionResult, formatScore } from 'src/utils/examResult';
 import swal from 'sweetalert';
 import { Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
+
+// Makes a non-button element behave like a link (click + Enter/Space) without changing its look.
+const clickableProps = (action) => (action ? {
+    role: 'link',
+    tabIndex: 0,
+    onClick: action,
+    onKeyDown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); action(); }
+    },
+} : {});
 
 /* ─── Animated count-up hook ────────────────────────────────────────── */
 function useCountUp(target, duration = 1200) {
@@ -67,9 +78,10 @@ const UpcomingExamRow = ({ exam, idx }) => {
                 animationDelay: `${0.35 + idx * 0.08}s`,
                 '&:hover': { bgcolor: 'rgba(108,99,255,0.04)' },
                 transition: 'background 0.2s',
-                cursor: isActive ? 'pointer' : 'default',
+                cursor: 'pointer',
             }}
-            onClick={() => isActive && navigate(`/exam/${exam._id}`)}
+            // Live → exam instructions; not live yet → the exams list (it was never clickable before).
+            {...clickableProps(() => navigate(isActive ? `/exam/${exam._id}` : '/exam'))}
         >
             <Stack direction="row" alignItems="center" spacing={2}>
                 <Avatar sx={{
@@ -86,7 +98,7 @@ const UpcomingExamRow = ({ exam, idx }) => {
                     <Stack direction="row" spacing={1.5} mt={0.5}>
                         <Stack direction="row" alignItems="center" spacing={0.4}>
                             <IconHelp size={12} color="#6C63FF" />
-                            <Typography variant="caption" color="text.secondary">{exam.totalQuestions} Qs</Typography>
+                            <Typography variant="caption" color="text.secondary">{exam.questionCount ?? exam.totalQuestions} Qs</Typography>
                         </Stack>
                         <Stack direction="row" alignItems="center" spacing={0.4}>
                             <IconClock size={12} color="#00D4AA" />
@@ -115,11 +127,13 @@ const UpcomingExamRow = ({ exam, idx }) => {
 };
 
 /* ─── Stat Card ──────────────────────────────────────────────────────── */
-const StatCard = ({ label, value, icon: Icon, gradient, delay = 0 }) => {
+const StatCard = ({ label, value, icon: Icon, gradient, delay = 0, onOpen }) => {
     const animated = useCountUp(value);
     return (
         <Card
+            {...clickableProps(onOpen)}
             sx={{
+                cursor: onOpen ? 'pointer' : 'default',
                 borderRadius: '18px',
                 overflow: 'hidden',
                 animation: 'fadeSlideUp 0.55s cubic-bezier(0.22,1,0.36,1) both',
@@ -147,13 +161,17 @@ const StatCard = ({ label, value, icon: Icon, gradient, delay = 0 }) => {
 
 /* ─── Result Row ─────────────────────────────────────────────────────── */
 const ResultRow = ({ sub, idx }) => {
-    const isPassed = sub.score >= Math.ceil((sub.totalQuestions * 40) / 100);
+    const { score, totalMarks, percentage, passed: isPassed } = getSubmissionResult(sub);
+    const navigate = useNavigate();
     return (
         <Stack
             direction="row"
             alignItems="center"
             justifyContent="space-between"
+            // Opens the same detail page as My Results → View Details.
+            {...clickableProps(() => navigate(`/my-results/${sub._id}`))}
             sx={{
+                cursor: 'pointer',
                 py: 1.5,
                 px: 2,
                 borderRadius: '12px',
@@ -184,10 +202,10 @@ const ResultRow = ({ sub, idx }) => {
             </Stack>
             <Stack alignItems="flex-end">
                 <Typography variant="subtitle2" fontWeight={700}>
-                    {Number.isInteger(sub.score) ? sub.score : Number(sub.score).toFixed(2)}/{sub.totalQuestions}
+                    {formatScore(score)}/{totalMarks}
                 </Typography>
                 <Chip
-                    label={`${Number.isInteger(sub.percentage) ? sub.percentage : Number(sub.percentage).toFixed(2)}%`}
+                    label={`${percentage}%`}
                     size="small"
                     sx={{
                         bgcolor: isPassed ? 'rgba(0,212,170,0.12)' : 'rgba(255,107,107,0.12)',
@@ -257,16 +275,20 @@ const Dashboard = () => {
 
     const realSubjectsCount = radarData.length;
 
+    // Teachers have no separate exam-list page; their cards scroll to "My Created Exams" below.
+    const scrollToMyExams = () =>
+        document.getElementById('my-created-exams')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
     const stats = isTeacher
         ? [
-            { label: 'Total Exams Created', value: myCreatedExams.length, icon: IconBook, gradient: 'linear-gradient(135deg,#6C63FF,#A78BFA)', delay: 0 },
-            { label: 'Upcoming Exams', value: upcoming, icon: IconCalendarEvent, gradient: 'linear-gradient(135deg,#00D4AA,#00B894)', delay: 0.1 },
+            { label: 'Total Exams Created', value: myCreatedExams.length, icon: IconBook, gradient: 'linear-gradient(135deg,#6C63FF,#A78BFA)', delay: 0, onOpen: scrollToMyExams },
+            { label: 'Upcoming Exams', value: upcoming, icon: IconCalendarEvent, gradient: 'linear-gradient(135deg,#00D4AA,#00B894)', delay: 0.1, onOpen: scrollToMyExams },
         ]
         : [
-            { label: 'Exams Available', value: exams.length, icon: IconBook, gradient: 'linear-gradient(135deg,#6C63FF,#A78BFA)', delay: 0 },
-            { label: 'Exams Taken', value: submissions.length, icon: IconTrophy, gradient: 'linear-gradient(135deg,#00D4AA,#00B894)', delay: 0.1 },
-            { label: 'Avg. Score', value: avgScore, icon: IconChartBar, gradient: 'linear-gradient(135deg,#F59E0B,#F97316)', delay: 0.2 },
-            { label: 'Upcoming Exams', value: upcoming, icon: IconCalendarEvent, gradient: 'linear-gradient(135deg,#EC4899,#A855F7)', delay: 0.3 },
+            { label: 'Exams Available', value: exams.length, icon: IconBook, gradient: 'linear-gradient(135deg,#6C63FF,#A78BFA)', delay: 0, onOpen: () => navigate('/exam') },
+            { label: 'Exams Taken', value: submissions.length, icon: IconTrophy, gradient: 'linear-gradient(135deg,#00D4AA,#00B894)', delay: 0.1, onOpen: () => navigate('/my-results') },
+            { label: 'Avg. Score', value: avgScore, icon: IconChartBar, gradient: 'linear-gradient(135deg,#F59E0B,#F97316)', delay: 0.2, onOpen: () => navigate('/my-results') },
+            { label: 'Upcoming Exams', value: upcoming, icon: IconCalendarEvent, gradient: 'linear-gradient(135deg,#EC4899,#A855F7)', delay: 0.3, onOpen: () => navigate('/exam') },
         ];
 
     // Handle Exam Deletion
@@ -291,7 +313,7 @@ const Dashboard = () => {
     };
 
     return (
-        <PageContainer title="Dashboard" description="SAAN AI Exam Platform">
+        <PageContainer title="Dashboard" description="EXAMORA Exam Platform">
             {/* Greeting */}
             <Box mb={4} sx={{ animation: 'fadeSlideUp 0.45s cubic-bezier(0.22,1,0.36,1) both' }}>
                 <Typography variant="h3" fontWeight={800}>
@@ -617,8 +639,8 @@ const Dashboard = () => {
 
                                             {upcomingList.length > 0 && (
                                                 <Box
-                                                    component="a"
-                                                    href="/exam"
+                                                    component={RouterLink}
+                                                    to="/exam"
                                                     mt={2}
                                                     display="block"
                                                     textAlign="center"
@@ -664,8 +686,8 @@ const Dashboard = () => {
                                 ].map((action, i) => (
                                     <Grid item xs={12} sm={4} key={action.label}>
                                         <Box
-                                            component="a"
-                                            href={action.href}
+                                            component={RouterLink}
+                                            to={action.href}
                                             sx={{
                                                 display: 'block', p: 2.5, borderRadius: '14px',
                                                 background: action.gradient,
@@ -686,9 +708,11 @@ const Dashboard = () => {
 
                     {/* My Created Exams Table */}
                     <Card
+                        id="my-created-exams"
                         elevation={6}
                         sx={{
                             borderRadius: '18px',
+                            scrollMarginTop: '90px', // keep the title below the sticky header when scrolled to
                             animation: 'fadeSlideUp 0.55s cubic-bezier(0.22,1,0.36,1) 0.55s both',
                         }}
                     >

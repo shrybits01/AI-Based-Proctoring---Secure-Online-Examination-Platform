@@ -100,7 +100,7 @@ export default function ExamCard({ exam, index = 0 }) {
             <Stack direction="row" alignItems="center" spacing={0.5}>
               <IconHelp size={14} color="#6C63FF" />
               <Typography variant="caption" fontWeight={600} color="text.primary">
-                {exam.questions ? exam.questions.length : totalQuestions} Qs
+                {exam.questions ? exam.questions.length : exam.questionCount ?? totalQuestions} Qs
               </Typography>
             </Stack>
             <Stack direction="row" alignItems="center" spacing={0.5}>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Typography,
@@ -11,9 +11,11 @@ import {
 import { Link } from 'react-router-dom';
 
 import CustomTextField from '../../../components/forms/theme-elements/CustomTextField';
+import PasswordToggleAdornment from '../../../components/forms/PasswordToggleAdornment';
 
 const AuthLogin = ({ formik, title, subtitle, subtext }) => {
   const { values, errors, touched, handleBlur, handleChange, handleSubmit } = formik;
+  const [showPw, setShowPw] = useState(false);
   return (
     <>
       {title ? (
@@ -30,16 +32,18 @@ const AuthLogin = ({ formik, title, subtitle, subtext }) => {
             variant="subtitle1"
             fontWeight={600}
             component="label"
-            htmlFor="username"
+            htmlFor="email"
             mb="5px"
           >
-            Username or Email
+            Email
           </Typography>
           <CustomTextField
-            id="username"
+            id="email"
             name="email"
+            type="email"
+            autoComplete="email"
             variant="outlined"
-            placeholder="Enter Username or Email"
+            placeholder="Enter your email"
             value={values.email}
             onChange={handleChange}
             onBlur={handleBlur}
@@ -62,7 +66,8 @@ const AuthLogin = ({ formik, title, subtitle, subtext }) => {
           <CustomTextField
             id="password"
             name="password"
-            type="password"
+            type={showPw ? 'text' : 'password'}
+            autoComplete="current-password"
             variant="outlined"
             value={values.password}
             onChange={handleChange}
@@ -71,6 +76,9 @@ const AuthLogin = ({ formik, title, subtitle, subtext }) => {
             helperText={touched.password && errors.password ? errors.password : null}
             required
             fullWidth
+            InputProps={{
+              endAdornment: <PasswordToggleAdornment visible={showPw} onToggle={() => setShowPw((v) => !v)} />,
+            }}
           />
         </Box>
         <Stack justifyContent="space-between" direction="row" alignItems="center" my={2}>

@@ -92,7 +92,7 @@ const UpcomingCard = ({ exam, index }) => {
           <Stack direction="row" spacing={2} mb={1.5}>
             <Stack direction="row" alignItems="center" spacing={0.5}>
               <IconHelp size={14} color="#6C63FF" />
-              <Typography variant="caption" fontWeight={600}>{exam.totalQuestions} Qs</Typography>
+              <Typography variant="caption" fontWeight={600}>{exam.questionCount ?? exam.totalQuestions} Qs</Typography>
             </Stack>
             <Stack direction="row" alignItems="center" spacing={0.5}>
               <IconClock size={14} color="#00D4AA" />

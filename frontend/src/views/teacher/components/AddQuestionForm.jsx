@@ -23,6 +23,8 @@ import {
   CardContent,
   Divider,
   Grid,
+  IconButton,
+  Tooltip,
 } from '@mui/material';
 import swal from 'sweetalert';
 import { 
@@ -33,10 +35,12 @@ import {
   useAiParseQuestionsMutation,
   useCsvImportQuestionsMutation,
   useClearExamQuestionsMutation,
+  useDeleteQuestionMutation,
 } from 'src/slices/examApiSlice';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import { IconUpload, IconDownload, IconRobot, IconFileDescription, IconTrash } from '@tabler/icons-react';
+import { getAllowedQuestionTypes, importHadRuleSkips, QUESTION_TYPE_LABELS } from 'src/utils/questionTypes';
 import * as mammoth from 'mammoth';
 import * as pdfjs from 'pdfjs-dist';
 
@@ -61,16 +65,32 @@ const AddQuestionForm = () => {
 
   const { userInfo } = useSelector((state) => state.auth);
 
+  // Single-answer (objective) questions: ticking an option unticks the others.
   const handleOptionChange = (index) => {
+    if (questionType === 'objective') {
+      setCorrectOptions(correctOptions.map((isCorrect, i) => (i === index ? !isCorrect : false)));
+      return;
+    }
     const updatedCorrectOptions = [...correctOptions];
     updatedCorrectOptions[index] = !correctOptions[index];
     setCorrectOptions(updatedCorrectOptions);
+  };
+
+  const handleQuestionTypeChange = (type) => {
+    setQuestionType(type);
+    // Switching from multiple-correct to single-answer with several ticks: keep only the first.
+    if (type === 'objective') {
+      const first = correctOptions.indexOf(true);
+      setCorrectOptions(correctOptions.map((_, i) => i === first));
+    }
   };
 
   const [createQuestion, { isLoading }] = useCreateQuestionMutation();
   const [bulkImportQuestions] = useBulkImportQuestionsMutation();
   const [csvImportQuestions] = useCsvImportQuestionsMutation();
   const [clearExamQuestions, { isLoading: isClearing }] = useClearExamQuestionsMutation();
+  const [deleteQuestion] = useDeleteQuestionMutation();
+  const [deletingQuestionId, setDeletingQuestionId] = useState(null);
   const { data: examsData } = useGetExamsQuery();
   const { data: existingQuestions } = useGetQuestionsQuery(selectedExamId, { skip: !selectedExamId });
 
@@ -103,6 +123,7 @@ const AddQuestionForm = () => {
 
   const selectedExam = myExams.find(e => e._id === selectedExamId);
   const examType = selectedExam?.examType || 'objective';
+  const allowedQuestionTypes = getAllowedQuestionTypes(examType);
   const isQuestionLimitReached = Number.isFinite(selectedExam?.totalQuestions) && selectedExam.totalQuestions > 0 && questions.length >= selectedExam.totalQuestions;
 
   useEffect(() => {
@@ -111,12 +132,9 @@ const AddQuestionForm = () => {
     }
   }, [myExams, selectedExamId]);
 
+  // Reset the question type to the first one the selected exam allows.
   useEffect(() => {
-    if (examType === 'objective' || examType === 'subjective') {
-      setQuestionType(examType);
-    } else if (examType === 'both') {
-      setQuestionType('objective');
-    }
+    setQuestionType(getAllowedQuestionTypes(examType)[0]);
   }, [examType, selectedExamId]);
 
   const handleResetForm = () => {
@@ -148,13 +166,17 @@ const AddQuestionForm = () => {
       swal('', 'Please fill out the question.', 'error');
       return;
     }
-    if (questionType === 'objective') {
+    if (questionType === 'objective' || questionType === 'multiple_correct') {
       if (newOptions.some((option) => option.trim() === '')) {
         swal('', 'Please fill out all options.', 'error');
         return;
       }
       if (!correctOptions.some((isCorrect) => isCorrect)) {
-        swal('', 'Please select at least one correct option.', 'error');
+        swal('', questionType === 'multiple_correct' ? 'Please select at least one correct option.' : 'Please select the correct option.', 'error');
+        return;
+      }
+      if (questionType === 'objective' && correctOptions.filter(Boolean).length > 1) {
+        swal('', 'A single-answer question can have only one correct option. Use the multiple-correct type for several.', 'error');
         return;
       }
     } else {
@@ -168,7 +190,7 @@ const AddQuestionForm = () => {
       question: newQuestion,
       type: questionType,
       correctAnswerText: questionType === 'subjective' ? correctAnswerText : undefined,
-      options: questionType === 'objective' ? newOptions.map((option, index) => ({
+      options: questionType === 'objective' || questionType === 'multiple_correct' ? newOptions.map((option, index) => ({
         optionText: option,
         isCorrect: correctOptions[index],
       })) : [],
@@ -230,6 +252,8 @@ const AddQuestionForm = () => {
               `For options use an "options" array or A/B/C/D fields.`,
               { autoClose: 10000 }
             );
+          } else if (importHadRuleSkips(res)) {
+            toast.warn(res.message, { autoClose: 8000 });
           } else {
             toast.success(res.message);
           }
@@ -273,7 +297,8 @@ const AddQuestionForm = () => {
         const csvText = event.target.result;
         toast.info('Importing from CSV... Please wait.');
         const res = await csvImportQuestions({ examId: selectedExamId, csvText }).unwrap();
-        toast.success(res.message);
+        if (importHadRuleSkips(res)) toast.warn(res.message, { autoClose: 8000 });
+        else toast.success(res.message);
         if (res.questions) setQuestions(res.questions);
       } catch (err) {
         toast.error(`CSV Import failed! ${err?.data?.message || 'Server error'}`);
@@ -370,8 +395,9 @@ const AddQuestionForm = () => {
         examId: selectedExamId,
         questions: validQuestionsToImport
       }).unwrap();
-      
-      toast.success(res.message);
+
+      if (importHadRuleSkips(res)) toast.warn(res.message, { autoClose: 8000 });
+      else toast.success(res.message);
       if (res.questions) {
         setQuestions(res.questions);
       }
@@ -424,6 +450,28 @@ const AddQuestionForm = () => {
       setQuestions([]);
     } catch (err) {
       toast.error(err?.data?.message || 'Failed to clear questions.');
+    }
+  };
+
+  const handleDeleteQuestion = async (questionObj, displayNumber) => {
+    if (!selectedExamId || !questionObj?._id) return;
+    const confirmed = await swal({
+      title: `Delete Q${displayNumber}?`,
+      text: 'This question will be removed from the exam. Students who already submitted keep their score, but this question will no longer appear in their review.',
+      icon: 'warning',
+      buttons: ['Cancel', 'Delete'],
+      dangerMode: true,
+    });
+    if (!confirmed) return;
+    setDeletingQuestionId(questionObj._id);
+    try {
+      const res = await deleteQuestion({ examId: selectedExamId, questionId: questionObj._id }).unwrap();
+      setQuestions(res.questions || ((prev) => prev.filter((q) => q._id !== questionObj._id)));
+      toast.success(res.message || 'Question deleted.');
+    } catch (err) {
+      toast.error(err?.data?.message || 'Failed to delete question.');
+    } finally {
+      setDeletingQuestionId(null);
     }
   };
 
@@ -562,7 +610,7 @@ const AddQuestionForm = () => {
       >
         <DialogTitle sx={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <IconRobot color="#6C63FF" />
-          SAAN AI: Extracted Questions
+          EXAMORA: Extracted Questions
         </DialogTitle>
         <DialogContent dividers>
           <Typography variant="body2" color="text.secondary" mb={3}>
@@ -620,23 +668,25 @@ const AddQuestionForm = () => {
             <IconFileDescription size={24} /> Question Bank ({questions.length})
           </Typography>
           <Chip 
-            label={`Limit: ${selectedExam?.totalQuestions || 0} per student`} 
-            color="primary" 
-            variant="outlined" 
-            size="small" 
+            label={`Per student: ${selectedExam?.questionsPerStudent || 'all questions'}`}
+            color="primary"
+            variant="outlined"
+            size="small"
             sx={{ fontWeight: 700 }}
           />
-          {questions.length < (selectedExam?.totalQuestions || 0) && (
-             <Chip 
-              label="Warning: Smaller than attempt limit!" 
-              color="warning" 
-              size="small" 
+          {questions.length < (selectedExam?.questionsPerStudent || 0) && (
+             <Chip
+              label="Warning: fewer questions than Questions per Student!"
+              color="warning"
+              size="small"
               sx={{ fontWeight: 700 }}
             />
           )}
         </Stack>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2, ml: 4.5 }}>
-           The system will pick {selectedExam?.totalQuestions} random questions from these {questions.length} for every new attempt.
+           {selectedExam?.questionsPerStudent && selectedExam.questionsPerStudent < questions.length
+             ? `The system will pick ${selectedExam.questionsPerStudent} random questions from these ${questions.length} for every new attempt.`
+             : `Every attempt gets all ${questions.length} questions, in a shuffled order.`}
         </Typography>
         <Divider sx={{ mb: 3 }} />
         
@@ -671,12 +721,29 @@ const AddQuestionForm = () => {
                         {questionObj.question}
                       </Typography>
                       <Chip 
-                        label={questionObj.type === 'objective' ? 'MULTIPLE CHOICE' : 'THEORY / SUBJECTIVE'} 
+                        label={questionObj.type === 'objective' ? 'MULTIPLE CHOICE' : questionObj.type === 'multiple_correct' ? 'MULTIPLE CORRECT (*)' : 'THEORY / SUBJECTIVE'} 
                         size="small"
                         variant="outlined"
-                        sx={{ mt: 1, fontSize: '0.62rem', fontWeight: 800, height: 18 }} 
+                        sx={{ mt: 1, fontSize: '0.62rem', fontWeight: 800, height: 18 }}
                       />
                     </Box>
+                    {questionObj._id && (
+                      <Tooltip title="Delete question">
+                        <span>
+                          <IconButton
+                            size="small"
+                            color="error"
+                            aria-label={`Delete question ${questionIndex + 1}`}
+                            disabled={deletingQuestionId === questionObj._id}
+                            onClick={() => handleDeleteQuestion(questionObj, questionIndex + 1)}
+                          >
+                            {deletingQuestionId === questionObj._id
+                              ? <CircularProgress size={16} color="inherit" />
+                              : <IconTrash size={18} />}
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                    )}
                   </Stack>
                   
                   <Box pl={6}>
@@ -750,7 +817,7 @@ const AddQuestionForm = () => {
         <CardContent sx={{ p: { xs: 2, md: 4 } }}>
           {isQuestionLimitReached && (
             <Alert severity="warning" sx={{ mb: 3, borderRadius: '12px', fontWeight: 600 }}>
-              🔒 Question Limit Reached: This exam has reached its configured limit of {selectedExam?.totalQuestions} questions ({questions.length}/{selectedExam?.totalQuestions}). Adding more questions is restricted. To add more, increase the "Questions per Student" limit in Edit Exam or delete an existing question below.
+              🔒 Question Limit Reached: This exam has reached its configured limit of {selectedExam?.totalQuestions} questions ({questions.length}/{selectedExam?.totalQuestions}). Adding more questions is restricted. To add more, increase the "Question Bank Size" in Edit Exam or delete an existing question below.
             </Alert>
           )}
           <TextField
@@ -771,25 +838,26 @@ const AddQuestionForm = () => {
             }}
           />
 
-          {examType === 'both' && (
+          {allowedQuestionTypes.length > 1 && (
             <Box sx={{ mb: 4 }}>
               <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ display: 'block', mb: 1, textTransform: 'uppercase', letterSpacing: 1 }}>
                 Question Type Selection
               </Typography>
               <Select
                 value={questionType}
-                onChange={(e) => setQuestionType(e.target.value)}
+                onChange={(e) => handleQuestionTypeChange(e.target.value)}
                 fullWidth
                 size="small"
                 sx={{ borderRadius: '10px', bgcolor: '#fff' }}
               >
-                <MenuItem value="objective">Objective (Multiple Choice)</MenuItem>
-                <MenuItem value="subjective">Subjective (Text Answer)</MenuItem>
+                {allowedQuestionTypes.map((type) => (
+                  <MenuItem key={type} value={type}>{QUESTION_TYPE_LABELS[type]}</MenuItem>
+                ))}
               </Select>
             </Box>
           )}
 
-          {questionType === 'objective' ? (
+          {questionType === 'objective' || questionType === 'multiple_correct' ? (
             <Box>
                <Typography variant="caption" fontWeight={800} color="text.secondary" sx={{ display: 'block', mb: 2, textTransform: 'uppercase', letterSpacing: 1 }}>
                 Options & Correct Answer

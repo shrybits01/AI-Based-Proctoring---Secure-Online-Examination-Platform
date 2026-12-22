@@ -8,6 +8,7 @@ import {
 import { IconArrowLeft, IconEye, IconDownload } from '@tabler/icons-react';
 import PageContainer from 'src/components/container/PageContainer';
 import { useGetExamSubmissionsQuery } from 'src/slices/examApiSlice';
+import { getSubmissionResult, formatScore } from 'src/utils/examResult';
 
 const ExamSubmissions = () => {
     const { examId } = useParams();
@@ -25,19 +26,25 @@ const ExamSubmissions = () => {
     const handleDownloadCSV = () => {
         if (!submissions || submissions.length === 0) return;
 
-        const headers = ["Student Name", "Email", "Score", "Total Questions", "Percentage", "Trust Score", "Submitted At"];
-        
+        const headers = ["Student Name", "Email", "Score", "Total Marks", "Total Questions", "Percentage", "Result", "Pending Review", "Trust Score", "Submitted At"];
+
         const escapeCSV = (str) => `"${String(str).replace(/"/g, '""')}"`;
 
-        const rows = submissions.map(sub => [
-            escapeCSV(sub.studentName),
-            escapeCSV(sub.studentEmail),
-            sub.score,
-            sub.totalQuestions,
-            `${sub.percentage}%`,
-            `${sub.trustScore ?? 100}%`,
-            escapeCSV(new Date(sub.submittedAt).toLocaleString())
-        ]);
+        const rows = submissions.map(sub => {
+            const r = getSubmissionResult(sub);
+            return [
+                escapeCSV(sub.studentName),
+                escapeCSV(sub.studentEmail),
+                formatScore(r.score),
+                r.totalMarks,
+                sub.totalQuestions,
+                `${r.percentage}%`,
+                r.passed ? 'PASSED' : 'FAILED',
+                r.pendingReviewCount,
+                `${sub.trustScore ?? 100}%`,
+                escapeCSV(new Date(sub.submittedAt).toLocaleString())
+            ];
+        });
 
         const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
         const encodedUri = encodeURI(csvContent);
@@ -96,19 +103,26 @@ const ExamSubmissions = () => {
                             </TableRow>
                         </TableHead>
                         <TableBody>
-                            {submissions.map((sub) => (
+                            {submissions.map((sub) => {
+                                const r = getSubmissionResult(sub);
+                                return (
                                 <TableRow key={sub._id} hover>
                                     <TableCell>{sub.studentName}</TableCell>
                                     <TableCell>{sub.studentEmail}</TableCell>
                                     <TableCell>
                                         <Typography fontWeight={600}>
-                                            {sub.score} / {sub.totalQuestions}
+                                            {formatScore(r.score)} / {r.totalMarks}
                                         </Typography>
+                                        {r.pendingReviewCount > 0 && (
+                                            <Typography variant="caption" color="warning.main" fontWeight={700}>
+                                                {r.pendingReviewCount} to review
+                                            </Typography>
+                                        )}
                                     </TableCell>
                                     <TableCell>
                                         <Chip
-                                            label={`${sub.percentage}%`}
-                                            color={sub.percentage >= 40 ? "success" : "error"}
+                                            label={`${r.percentage}%`}
+                                            color={r.passed ? "success" : "error"}
                                             size="small"
                                             sx={{ fontWeight: 700 }}
                                         />
@@ -133,7 +147,8 @@ const ExamSubmissions = () => {
                                         </IconButton>
                                     </TableCell>
                                 </TableRow>
-                            ))}
+                                );
+                            })}
                         </TableBody>
                     </Table>
                 </TableContainer>

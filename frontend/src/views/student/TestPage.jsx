@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Grid, CircularProgress, LinearProgress, Typography, Stack, Chip,
@@ -9,29 +9,55 @@ import ReportProblemRoundedIcon from '@mui/icons-material/ReportProblemRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import PhonelinkRoundedIcon from '@mui/icons-material/PhonelinkRounded';
+import VideocamRoundedIcon from '@mui/icons-material/VideocamRounded';
 import { QRCodeSVG } from 'qrcode.react';
 import PageContainer from 'src/components/container/PageContainer';
 import BlankCard from 'src/components/shared/BlankCard';
 import MultipleChoiceQuestion from './Components/MultipleChoiceQuestion';
 import NumberOfQuestions from './Components/NumberOfQuestions';
-import WebCam from './Components/WebCam';
+import WebCam, { getCameraErrorMessage } from './Components/WebCam';
 import RoomProctor from './Components/RoomProctor';
-import { useGetExamsQuery, useGetQuestionsQuery, useSubmitExamMutation, useGetConfigIpQuery } from '../../slices/examApiSlice';
+import {
+  useGetExamsQuery, useGetQuestionsQuery, useSubmitExamMutation, useGetConfigIpQuery,
+  useCreateThirdEyeSessionMutation, useVerifyThirdEyeSessionMutation,
+} from '../../slices/examApiSlice';
 import { useSaveCheatingLogMutation } from 'src/slices/cheatingLogApiSlice';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
+import { getNegativeMarks, formatMarks } from 'src/utils/negativeMarking';
 import swal from 'sweetalert';
 import useExamLockdown from 'src/hooks/useExamLockdown';
 import useThirdEye from 'src/hooks/useThirdEye';
 import useBattery from 'src/hooks/useBattery';
 import { saveCheckpoint, loadCheckpoint, clearCheckpoint } from 'src/hooks/useExamCheckpoint';
 
+// Warning dialog text per violation reason (lockdown event or proctoring event type).
+const WARNING_TEXT = {
+  focus: 'You left the exam window or exited fullscreen mode. This will be reported.',
+  copyPaste: 'Copying, cutting and pasting are not allowed during the exam. This attempt was reported.',
+  screenshot: 'Screenshots are not allowed during the exam. This attempt was reported.',
+  noFace: 'Your face was not visible to the camera. This was reported.',
+  multipleFace: 'More than one person was detected on camera. This was reported.',
+  cellPhone: 'A phone was detected on camera. This was reported.',
+  prohibitedObject: 'A prohibited object was detected on camera. This was reported.',
+  thirdEyeDisconnect: 'The room camera (Third Eye) disconnected. This was reported.',
+  // Room camera (Third Eye phone) events: `room_<type>`.
+  room_noFace: 'Nobody was visible to the room camera. Point the phone at yourself and your desk. This was reported.',
+  room_multipleFace: 'More than one person was detected by the room camera. This was reported.',
+  room_cellPhone: 'A phone was detected by the room camera. This was reported.',
+};
+
+// Third Eye: time to position the phone after it first connects (timer paused meanwhile).
+// The backend adds the same 5 min to the submission window (THIRD_EYE_SETUP_MS in examController).
+const THIRD_EYE_SETUP_SECONDS = 5 * 60;
+const formatSetupTime = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
 const TestPage = () => {
   const { examId } = useParams();
 
   const [selectedExam, setSelectedExam] = useState({});
   const [examDurationInSeconds, setexamDurationInSeconds] = useState(0);
-  const { data: userExamdata } = useGetExamsQuery();
+  const { data: userExamdata, isError: examListError } = useGetExamsQuery();
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [questionStatus, setQuestionStatus] = useState([]);
 
@@ -46,13 +72,23 @@ const TestPage = () => {
   }, [userExamdata, examId]);
 
   const [questions, setQuestions] = useState([]);
+  // Third Eye exams: questions are requested only after the server has verified the phone camera
+  // (the server refuses them before that). Latches true for this page load so a later disconnect
+  // doesn't drop the loaded paper. The exam list must load first to know whether Third Eye applies;
+  // if the exam isn't in the list, the request goes ahead and the server returns the reason.
+  const [thirdEyeVerified, setThirdEyeVerified] = useState(false);
+  // Set when the question request was refused for Third Eye reasons: verify again, then refetch.
+  const [thirdEyeNeedsReverify, setThirdEyeNeedsReverify] = useState(false);
+  const listedExam = userExamdata?.find((e) => e._id === examId);
+  const questionsLocked = (!userExamdata && !examListError) || (!!listedExam?.requiresThirdEye && !thirdEyeVerified);
   const {
     data,
     isLoading,
     isError: questionsError,
     error: questionsErrorData,
-  } = useGetQuestionsQuery(examId, { skip: !examId });
-  const [score, setScore] = useState(0);
+    refetch: refetchQuestions,
+  } = useGetQuestionsQuery(examId, { skip: !examId || questionsLocked });
+  const isThirdEyeQuestionsError = /^THIRD_EYE_/.test(questionsErrorData?.data?.code || '');
   const navigate = useNavigate();
 
   const [saveCheatingLogMutation] = useSaveCheatingLogMutation();
@@ -61,10 +97,80 @@ const TestPage = () => {
   const [cheatingLog, setCheatingLog] = useState({
     noFaceCount: 0, multipleFaceCount: 0,
     cellPhoneCount: 0, prohibitedObjectCount: 0,
+    thirdEyeDisconnectCount: 0,
+    copyPasteCount: 0, screenshotCount: 0,
+    events: [],
     examId, 
     username: userInfo?.name || '', 
     email: userInfo?.email || '',
   });
+  const cheatingLogRef = useRef(cheatingLog);
+  const saveQueueRef = useRef(Promise.resolve());
+  const examViolationRecorderRef = useRef(null);
+  const submittingExamRef = useRef(false);
+  const [faceProctorStatus, setFaceProctorStatus] = useState('Starting face proctoring...');
+  const [roomProctorStatus, setRoomProctorStatus] = useState('');
+  // Events not yet stored on the server. The server computes the trust score from its own
+  // log, so unsent events are retried on the next event and flushed before submission.
+  const pendingEventsRef = useRef([]);
+  const flushPendingEvents = useCallback(() => {
+    const flush = saveQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        while (pendingEventsRef.current.length > 0) {
+          await saveCheatingLogMutation({ examId, event: pendingEventsRef.current[0] }).unwrap();
+          pendingEventsRef.current.shift();
+        }
+      })
+      .catch((error) => {
+        console.error('Could not save proctoring event:', error);
+        toast.error('A proctoring event could not be saved yet. It will be retried on the next event or exam submission.', {
+          toastId: 'proctor-event-save-failed',
+        });
+      });
+    saveQueueRef.current = flush;
+    return flush;
+  }, [examId, saveCheatingLogMutation]);
+  const queueCheatingLogSave = useCallback((event) => {
+    pendingEventsRef.current.push(event);
+    return flushPendingEvents();
+  }, [flushPendingEvents]);
+  // True while the exam hasn't started yet (Third Eye QR setup: timer and lockdown paused).
+  // Camera violations are ignored then, so setup can't use up violations or auto-submit.
+  const proctoringPausedRef = useRef(false);
+  const handleProctoringViolation = useCallback((type, details, source) => {
+    if (proctoringPausedRef.current) return;
+    const counterByType = {
+      noFace: 'noFaceCount',
+      multipleFace: 'multipleFaceCount',
+      cellPhone: 'cellPhoneCount',
+      prohibitedObject: 'prohibitedObjectCount',
+      thirdEyeDisconnect: 'thirdEyeDisconnectCount',
+      copyPaste: 'copyPasteCount',
+      screenshot: 'screenshotCount',
+    };
+    const counter = counterByType[type];
+    if (!counter) {
+      console.error('Unknown proctoring violation type:', type);
+      return;
+    }
+
+    const currentLog = cheatingLogRef.current;
+    const nextLog = {
+      ...currentLog,
+      [counter]: (currentLog[counter] || 0) + 1,
+      events: [...(currentLog.events || []), {
+        type,
+        details,
+        source,
+        occurredAt: new Date().toISOString(),
+      }],
+    };
+    cheatingLogRef.current = nextLog;
+    setCheatingLog(nextLog);
+    examViolationRecorderRef.current?.(source === 'room_camera' ? `room_${type}` : type);
+    queueCheatingLogSave(nextLog.events[nextLog.events.length - 1]);
+  }, [queueCheatingLogSave]);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [savedRemainingSeconds, setSavedRemainingSeconds] = useState(0);
   // Ref to always hold the latest timer value for checkpoint saves
@@ -155,6 +261,15 @@ const TestPage = () => {
   }, [data]);
 
   useEffect(() => {
+    if (questionsError && isThirdEyeQuestionsError) {
+      // Phone stopped responding between verification and the request: not "access denied".
+      // Stay on the page; the next successful verification requests the questions again.
+      setThirdEyeNeedsReverify(true);
+      toast.warning(questionsErrorData?.data?.message || 'Reconnect the Third Eye phone camera.', {
+        toastId: 'third-eye-questions',
+      });
+      return undefined;
+    }
     if (questionsError) {
       const errMsg = questionsErrorData?.data?.message || questionsErrorData?.error || 'Failed to load questions.';
       
@@ -171,36 +286,12 @@ const TestPage = () => {
 
       return () => clearTimeout(timer);
     }
-  }, [questionsError, questionsErrorData, navigate]);
+    return undefined;
+  }, [questionsError, questionsErrorData, isThirdEyeQuestionsError, navigate]);
 
-  const calculateScore = () => {
-    let correctCount = 0;
-    questions.forEach((question, index) => {
-      const studentAnswer = selectedAnswers[index];
-      if (studentAnswer) {
-        if (question.type === 'subjective') {
-          if (studentAnswer.trim().toLowerCase() === (question.correctAnswerText || '').trim().toLowerCase()) {
-            correctCount++;
-          } else if (selectedExam?.allowNegativeMarking) {
-            correctCount -= (selectedExam.negativeMarks || 1);
-          }
-        } else {
-          const correctOption = question.options.find((opt) => opt.isCorrect);
-          if (correctOption && String(correctOption._id) === String(studentAnswer)) {
-            correctCount++;
-          } else if (selectedExam?.allowNegativeMarking) {
-            correctCount -= (selectedExam.negativeMarks || 1);
-          }
-        }
-      }
-    });
-    setScore(correctCount);
-    return correctCount;
-  };
-
+  // No client-side scoring: students don't receive the answer key; the server grades on submit.
   useEffect(() => {
     if (Object.keys(selectedAnswers).length > 0 && questions.length > 0) {
-      calculateScore();
       // ── Auto-save checkpoint ─────────────────────────────────────────
       if (userInfo?._id && examId) {
         saveCheckpoint(examId, userInfo._id, selectedAnswers, currentQuestionIndex, liveRemainingSecondsRef.current);
@@ -220,138 +311,84 @@ const TestPage = () => {
   }, [isOnline, submissionPendingOffline]);
 
   const handleTestSubmission = async () => {
+    if (submittingExamRef.current) return;
+    submittingExamRef.current = true;
+
     if (!isOnline) {
       setSubmissionPendingOffline(true);
+      submittingExamRef.current = false;
       return;
     }
 
     if (!questions || questions.length === 0) {
       toast.error('No questions found to submit.');
+      submittingExamRef.current = false;
       return;
     }
 
     try {
-      // Compute score fresh every time — never use stale state (critical for auto-submit)
-      let freshScore = 0;
-      let correctAnswersCount = 0;
-      let incorrectAnswersCount = 0;
-      let unattemptedCount = 0;
-
-      questions.forEach((question, index) => {
-        const studentAnswer = selectedAnswers[index];
-        const isAttempted = studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '';
-        if (isAttempted) {
-          if (question.type === 'subjective') {
-            const isCorrect = String(studentAnswer).trim().toLowerCase() === String(question.correctAnswerText || '').trim().toLowerCase();
-            if (isCorrect) {
-              freshScore++;
-              correctAnswersCount++;
-            } else {
-              incorrectAnswersCount++;
-              if (selectedExam?.allowNegativeMarking) {
-                freshScore -= (selectedExam.negativeMarks || 1);
-              }
-            }
-          } else {
-            const correctOption = question.options?.find((opt) => opt.isCorrect === true || opt.isCorrect === 'true');
-            const isCorrect = correctOption && String(correctOption._id) === String(studentAnswer);
-            if (isCorrect) {
-              freshScore++;
-              correctAnswersCount++;
-            } else {
-              incorrectAnswersCount++;
-              if (selectedExam?.allowNegativeMarking) {
-                freshScore -= (selectedExam.negativeMarks || 1);
-              }
-            }
-          }
-        } else {
-          unattemptedCount++;
-        }
-      });
-      setScore(freshScore);
-
-      const answerReport = questions.map((question, index) => {
-        const studentAnswer = selectedAnswers[index];
-        let status = 'Unattempted';
-        let detail = '';
-
-        if (!studentAnswer) {
-          status = 'Unattempted';
-        } else if (question.type === 'subjective') {
-           status = studentAnswer.trim().toLowerCase() === (question.correctAnswerText || '').trim().toLowerCase() ? 'Correct' : 'Incorrect';
-           detail = `Your answer: "${studentAnswer}" | Correct: "${question.correctAnswerText}"`;
-        } else {
-           const correctOption = question.options.find((opt) => opt.isCorrect);
-           status = (correctOption && String(correctOption._id) === String(studentAnswer)) ? 'Correct' : 'Incorrect';
-        }
-
-        return {
-          status,
-          detail,
-          type: question.type || 'objective'
-        };
-      });
-
+      // Send raw answers only. The server grades from its own copy of the questions
+      // (students no longer receive the answer key) and returns the graded submission.
       const formattedAnswers = questions.map((question, index) => {
         const studentAnswer = selectedAnswers[index];
-        const isAttempted = studentAnswer !== undefined && studentAnswer !== null && String(studentAnswer).trim() !== '';
+        const isAttempted = studentAnswer !== undefined && studentAnswer !== null && (
+          Array.isArray(studentAnswer) ? studentAnswer.length > 0 : String(studentAnswer).trim() !== ''
+        );
         if (question.type === 'subjective') {
-          const isCorrect = isAttempted && String(studentAnswer).trim().toLowerCase() === String(question.correctAnswerText || '').trim().toLowerCase();
           return {
             questionId: question._id,
             questionIndex: index,
             questionType: 'subjective',
             answerText: isAttempted ? String(studentAnswer).trim() : '',
             isAttempted,
-            isCorrect,
           };
-        } else {
-          const correctOption = question.options?.find((opt) => opt.isCorrect === true || opt.isCorrect === 'true');
-          const isCorrect = isAttempted && correctOption && String(correctOption._id) === String(studentAnswer);
+        }
+
+        if (question.type === 'multiple_correct') {
+          const selectedOptionIds = Array.isArray(studentAnswer)
+            ? studentAnswer.map((opt) => String(opt))
+            : isAttempted ? [String(studentAnswer)] : [];
           return {
             questionId: question._id,
             questionIndex: index,
-            questionType: 'objective',
-            selectedOptionId: isAttempted ? studentAnswer : null,
+            questionType: 'multiple_correct',
+            selectedOptionIds,
             isAttempted,
-            isCorrect,
           };
         }
+
+        return {
+          questionId: question._id,
+          questionIndex: index,
+          questionType: 'objective',
+          selectedOptionId: isAttempted ? studentAnswer : null,
+          isAttempted,
+        };
       });
+
+      // Store every proctoring event before submitting: the server scores trust from its log.
+      await flushPendingEvents();
 
       const submissionData = {
         examId,
         answers: formattedAnswers,
-        score: freshScore,           // use freshScore, NOT stale state
         totalQuestions: questions.length,
-        cheatingLog,
         studentName: userInfo?.name,
         studentEmail: userInfo?.email,
       };
 
       const serverSubmission = await submitExamMutation(submissionData).unwrap();
-      const finalSubmittedScore = Number(serverSubmission?.submission?.score ?? freshScore);
-      const finalSubmittedTotalQuestions = Number(serverSubmission?.submission?.totalQuestions ?? questions.length);
-
-      const updatedLog = { ...cheatingLog, username: userInfo?.name, email: userInfo?.email, score: finalSubmittedScore };
-      await saveCheatingLogMutation(updatedLog).unwrap();
 
       toast.success('Test submitted successfully!');
       clearCheckpoint(examId, userInfo?._id);
       sessionStorage.removeItem(`exam_seed_${examId}_${userInfo?._id}`);
+      sessionStorage.removeItem(`third_eye_setup_${examId}_${userInfo?._id}`);
       navigate('/result', {
         state: {
-          score: finalSubmittedScore,
-          totalQuestions: finalSubmittedTotalQuestions,
+          // The graded submission from the server (score, marks, pass/fail, per-answer status).
+          submission: serverSubmission?.submission,
           examName: selectedExam.examName,
           examDuration: selectedExam.duration,
-          correctAnswersCount: Number(serverSubmission?.correctAnswersCount ?? correctAnswersCount),
-          incorrectAnswersCount: Number(serverSubmission?.incorrectAnswersCount ?? incorrectAnswersCount),
-          unattemptedCount: Number(serverSubmission?.unattemptedCount ?? unattemptedCount),
-          answerReport,
-          allowNegativeMarking: selectedExam.allowNegativeMarking,
-          negativeMarks: selectedExam.negativeMarks,
         },
       });
     } catch (error) {
@@ -359,6 +396,7 @@ const TestPage = () => {
       // Critical check for network fetch failures
       if (!navigator.onLine || error?.status === 'FETCH_ERROR') {
           setSubmissionPendingOffline(true);
+          submittingExamRef.current = false;
           return;
       }
       
@@ -366,45 +404,333 @@ const TestPage = () => {
       toast.error('Submission error — redirecting to results.');
       clearCheckpoint(examId, userInfo?._id);
       sessionStorage.removeItem(`exam_seed_${examId}_${userInfo?._id}`);
+      sessionStorage.removeItem(`third_eye_setup_${examId}_${userInfo?._id}`);
       setTimeout(() => navigate('/'), 2000);
     }
   };
 
   // ── Third Eye (declared first so showQrDialog exists before lockdown hook) ─
   const examRequiresThirdEye = !!selectedExam?.requiresThirdEye;
-  const { desktopPeerId, remoteStream, mobileConnected } = useThirdEye();
-  const [thirdEyeSkipped, setThirdEyeSkipped] = useState(false);
-  const { data: serverIp } = useGetConfigIpQuery(undefined, { skip: !examRequiresThirdEye });
+  const { desktopPeerId, remoteStream, mobileConnected, status: thirdEyeStatus, peerError } =
+    useThirdEye(examRequiresThirdEye);
+  const thirdEyeVideoRef = useRef(null);
+  const hadThirdEyeConnectionRef = useRef(false);
+  const lastThirdEyeDisconnectAtRef = useRef(0);
+  // publicUrl = the HTTPS tunnel the phone should open; the tunnel takes a few seconds to come up
+  // after `npm run dev`, so keep asking every 5 s until the server has one.
+  const [configIpPolling, setConfigIpPolling] = useState(5000);
+  const { data: serverIp } = useGetConfigIpQuery(undefined, {
+    skip: !examRequiresThirdEye,
+    refetchOnMountOrArgChange: true,
+    pollingInterval: configIpPolling,
+  });
+  useEffect(() => {
+    // Stop once there is an HTTPS option, so the QR doesn't change while the student scans it.
+    if (serverIp?.publicUrl || serverIp?.phoneHttpsPort) setConfigIpPolling(0);
+  }, [serverIp?.publicUrl, serverIp?.phoneHttpsPort]);
+  const [selectedNetworkIp, setSelectedNetworkIp] = useState('');
+  const [qrCopyStatus, setQrCopyStatus] = useState('');
 
-  // QR modal shows only for exams that require Third Eye
-  const showQrDialog = examRequiresThirdEye && !mobileConnected && !thirdEyeSkipped;
+  // Server-side Third Eye session: one token per page load, put in the QR link. The phone sends
+  // heartbeats with it; this page confirms ("verify") once the phone's video arrives.
+  const [createThirdEyeSession] = useCreateThirdEyeSessionMutation();
+  const [verifyThirdEyeSession] = useVerifyThirdEyeSessionMutation();
+  const [thirdEyeToken, setThirdEyeToken] = useState('');
+  const [thirdEyeSessionError, setThirdEyeSessionError] = useState('');
+  const [thirdEyeVerifyError, setThirdEyeVerifyError] = useState('');
+  const thirdEyeSessionRequestedRef = useRef(false);
 
-  // Build QR URL — replace 'localhost' with the real local IP so phones can reach the dev server
+  const startThirdEyeSession = useCallback(async () => {
+    setThirdEyeSessionError('');
+    try {
+      const res = await createThirdEyeSession(examId).unwrap();
+      setThirdEyeToken(res.token);
+    } catch (error) {
+      console.error('Could not start the Third Eye session:', error);
+      setThirdEyeSessionError(error?.data?.message || 'Could not start the Third Eye session.');
+    }
+  }, [createThirdEyeSession, examId]);
+
+  useEffect(() => {
+    if (!examRequiresThirdEye || thirdEyeSessionRequestedRef.current) return;
+    thirdEyeSessionRequestedRef.current = true;
+    startThirdEyeSession();
+  }, [examRequiresThirdEye, startThirdEyeSession]);
+
+  // Verify when the phone's video arrives (and after every reconnect). The phone's first heartbeat
+  // can arrive slightly after its video, so a refused verification is retried for ~15 s.
+  useEffect(() => {
+    if (!examRequiresThirdEye || !mobileConnected || !thirdEyeToken) return undefined;
+    let cancelled = false;
+    let timer = null;
+    let tries = 0;
+    const tryVerify = async () => {
+      tries += 1;
+      try {
+        await verifyThirdEyeSession(examId).unwrap();
+        if (cancelled) return;
+        setThirdEyeVerifyError('');
+        setThirdEyeVerified(true);
+        if (thirdEyeNeedsReverify) {
+          setThirdEyeNeedsReverify(false);
+          refetchQuestions();
+        }
+      } catch (error) {
+        if (cancelled) return;
+        if (tries < 8) {
+          timer = window.setTimeout(tryVerify, 2000);
+          return;
+        }
+        console.error('Third Eye verification failed:', error);
+        setThirdEyeVerifyError(error?.data?.message || 'The server could not confirm the Third Eye camera.');
+      }
+    };
+    tryVerify();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [examRequiresThirdEye, mobileConnected, thirdEyeToken, thirdEyeNeedsReverify, examId,
+    verifyThirdEyeSession, refetchQuestions]);
+
+  useEffect(() => {
+    if (!examRequiresThirdEye) {
+      hadThirdEyeConnectionRef.current = false;
+      return;
+    }
+
+    if (mobileConnected) {
+      hadThirdEyeConnectionRef.current = true;
+      return;
+    }
+
+    if (!hadThirdEyeConnectionRef.current) return;
+    hadThirdEyeConnectionRef.current = false;
+
+    const disconnectedAt = Date.now();
+    if (disconnectedAt - lastThirdEyeDisconnectAtRef.current < 10000) return;
+    lastThirdEyeDisconnectAtRef.current = disconnectedAt;
+    handleProctoringViolation(
+      'thirdEyeDisconnect',
+      'Third Eye room camera disconnected during the exam.',
+      'room_camera',
+    );
+  }, [examRequiresThirdEye, mobileConnected, handleProctoringViolation]);
+
+  useEffect(() => {
+    const video = thirdEyeVideoRef.current;
+    if (!video) return undefined;
+    if (video.srcObject !== remoteStream) {
+      video.srcObject = remoteStream || null;
+    }
+    if (remoteStream) {
+      video.play().catch((error) => {
+        console.error('Could not play the Third Eye preview:', error);
+      });
+    }
+    return () => {
+      if (video.srcObject === remoteStream) video.srcObject = null;
+    };
+  }, [remoteStream]);
+
+  // ── Third Eye: phone positioning time (once, after the first server verification) ────────
+  // Up to 5 min to place the phone: timer, lockdown and detections stay paused, questions hidden.
+  // Ends at 0:00 or when the student clicks "I'm ready". Stored per exam + student in sessionStorage,
+  // so a page refresh continues the countdown (or skips it once used) instead of starting a new one.
+  // The server accepts submissions 5 min later for Third Eye exams to match.
+  const thirdEyeSetupKey = `third_eye_setup_${examId}_${userInfo?._id}`;
+  const [thirdEyeSetup, setThirdEyeSetup] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(thirdEyeSetupKey)) || null; // { endsAt, done }
+    } catch {
+      return null;
+    }
+  });
+  const saveThirdEyeSetup = useCallback((next) => {
+    setThirdEyeSetup(next);
+    try {
+      sessionStorage.setItem(thirdEyeSetupKey, JSON.stringify(next));
+    } catch (error) {
+      console.warn('Could not store the Third Eye setup state:', error);
+    }
+  }, [thirdEyeSetupKey]);
+  const [thirdEyeSetupSecondsLeft, setThirdEyeSetupSecondsLeft] = useState(THIRD_EYE_SETUP_SECONDS);
+
+  useEffect(() => {
+    if (examRequiresThirdEye && thirdEyeVerified && !thirdEyeSetup) {
+      saveThirdEyeSetup({ endsAt: Date.now() + THIRD_EYE_SETUP_SECONDS * 1000, done: false });
+    }
+  }, [examRequiresThirdEye, thirdEyeVerified, thirdEyeSetup, saveThirdEyeSetup]);
+
+  useEffect(() => {
+    if (!thirdEyeSetup || thirdEyeSetup.done) return undefined;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((thirdEyeSetup.endsAt - Date.now()) / 1000));
+      setThirdEyeSetupSecondsLeft(left);
+      if (left === 0) saveThirdEyeSetup({ ...thirdEyeSetup, done: true });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [thirdEyeSetup, saveThirdEyeSetup]);
+
+  const thirdEyeSetupDone = !examRequiresThirdEye || !!thirdEyeSetup?.done;
+  const finishThirdEyeSetup = () => {
+    requestFullscreen(); // the click is a user gesture: restore fullscreen if it was left during setup
+    saveThirdEyeSetup({ ...(thirdEyeSetup || {}), done: true });
+  };
+  const thirdEyeSetupPreviewRef = useCallback((video) => {
+    if (!video || !remoteStream) return;
+    if (video.srcObject !== remoteStream) video.srcObject = remoteStream;
+    video.play().catch(() => {});
+  }, [remoteStream]);
+
+  // ── Camera access (face proctoring) ──────────────────────────────────────
+  // The exam starts only after the student allows the webcam and clicks "Start exam" (that click
+  // also gives the user gesture fullscreen needs). Until then timer, lockdown and proctoring are paused.
+  // checking | prompt | requesting | granted | error
+  const [cameraAccess, setCameraAccess] = useState('checking');
+  const [cameraAccessError, setCameraAccessError] = useState('');
+  const [examStarted, setExamStarted] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let permissionStatus = null;
+    const applyState = (state) => {
+      if (cancelled) return;
+      // Only "granted" is trusted. "denied" from the Permissions API isn't always right (headless
+      // Edge reports it while getUserMedia works), so the student still gets the Allow button and
+      // the error appears only if getUserMedia itself fails.
+      if (state === 'granted') {
+        setCameraAccess('granted');
+        setCameraAccessError('');
+      } else {
+        setCameraAccess((current) => (current === 'checking' ? 'prompt' : current));
+      }
+    };
+    const onChange = () => applyState(permissionStatus?.state);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraAccess('error');
+      setCameraAccessError(getCameraErrorMessage(null));
+      return undefined;
+    }
+    if (!navigator.permissions?.query) {
+      setCameraAccess('prompt');
+      return undefined;
+    }
+    navigator.permissions.query({ name: 'camera' })
+      .then((status) => {
+        permissionStatus = status;
+        status.addEventListener('change', onChange);
+        applyState(status.state);
+      })
+      .catch(() => applyState('prompt')); // e.g. Firefox doesn't support querying 'camera'
+    return () => {
+      cancelled = true;
+      permissionStatus?.removeEventListener('change', onChange);
+    };
+  }, []);
+
+  const requestCameraAccess = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraAccess('error');
+      setCameraAccessError(getCameraErrorMessage(null));
+      return;
+    }
+    setCameraAccess('requesting');
+    setCameraAccessError('');
+    try {
+      // Opens the browser's permission prompt; the stream is only a check, WebCam opens its own.
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      stream.getTracks().forEach((track) => track.stop());
+      setCameraAccess('granted');
+    } catch (error) {
+      console.error('Camera permission request failed:', error);
+      setCameraAccess('error');
+      setCameraAccessError(getCameraErrorMessage(error));
+    }
+  };
+
+  // QR modal shows only for exams that require Third Eye (after the camera step), until the phone
+  // is connected and the server has verified it; later it reopens whenever the phone drops.
+  const showQrDialog = examRequiresThirdEye && (!mobileConnected || !thirdEyeVerified);
+  // Timer, lockdown and proctoring wait for the first server verification and the phone positioning
+  // time; after that a phone disconnect doesn't pause the timer (it is logged as a violation instead).
+  const examPaused = !examStarted || (examRequiresThirdEye && (!thirdEyeVerified || !thirdEyeSetupDone));
+  const showThirdEyeSetupDialog = examStarted && examRequiresThirdEye && thirdEyeVerified
+    && !thirdEyeSetupDone && !showQrDialog;
+  proctoringPausedRef.current = examPaused;
+
   const rawOrigin = window.location.origin;
-
-  // Explicitly construct origin to swap localhost for the actual IP
-  let originWithIp = serverIp && rawOrigin.includes('localhost')
-    ? rawOrigin.replace('localhost', serverIp)
-    : rawOrigin;
-
-  // Let the browser decide the protocol. Forcing https:// on a 192.x.x.x IP 
-  // without a valid SSL cert will cause mobile browsers to reject the connection entirely.
-  if (process.env.REACT_APP_FORCE_HTTPS === 'true') {
-    originWithIp = originWithIp.replace('http://', 'https://');
+  const detectedIp = selectedNetworkIp || serverIp?.ip || 'localhost';
+  const isLoopbackHost = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  // A public HTTPS tunnel (trusted certificate) always wins: phones only allow the camera on HTTPS.
+  const tunnelOrigin = serverIp?.publicUrl || '';
+  const mobileOrigin = new URL(tunnelOrigin || rawOrigin);
+  if (!tunnelOrigin && (isLoopbackHost || selectedNetworkIp) && detectedIp !== 'localhost') {
+    mobileOrigin.hostname = detectedIp;
   }
-
-  const mobileUrl = desktopPeerId
-    ? `${originWithIp}/mobile-cam/${desktopPeerId}`
+  // Otherwise send the phone to the LAN HTTPS proxy (`npm run dev` → scripts/phone-https.mjs) when
+  // this page itself is plain HTTP, so the phone page is HTTPS and may open the camera.
+  if (!tunnelOrigin && mobileOrigin.protocol === 'http:' && serverIp?.phoneHttpsPort) {
+    mobileOrigin.protocol = 'https:';
+    mobileOrigin.port = String(serverIp.phoneHttpsPort);
+  }
+  const originWithIp = mobileOrigin.origin;
+  const mobileUrl = desktopPeerId && thirdEyeToken
+    ? `${originWithIp}/mobile-cam/${desktopPeerId}?t=${thirdEyeToken}`
     : '';
-  // Warn user if URL contains localhost (phone can't reach it)
-  const isLocalhostUrl = originWithIp.includes('localhost') || originWithIp.includes('127.0.0.1');
+  const isLocalhostUrl = ['localhost', '127.0.0.1', '::1'].includes(mobileOrigin.hostname);
+  const needsHttpsForPhone = mobileOrigin.protocol === 'http:' && !isLocalhostUrl;
+  const copyMobileUrl = async () => {
+    if (!mobileUrl) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(mobileUrl);
+      } else {
+        const copyInput = document.createElement('textarea');
+        copyInput.value = mobileUrl;
+        copyInput.style.position = 'fixed';
+        copyInput.style.opacity = '0';
+        document.body.appendChild(copyInput);
+        copyInput.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(copyInput);
+        if (!copied) throw new Error('Clipboard copy is not supported by this browser.');
+      }
+      setQrCopyStatus('Link copied.');
+    } catch (error) {
+      console.error('Could not copy the Third Eye link:', error);
+      setQrCopyStatus('Copy failed. Select and copy the link above.');
+    }
+  };
 
   // ── Fullscreen Lockdown ───────────────────────────────────────────────────
-  // Pause violations while QR dialog is open so focus-steal doesn't = cheating
-  const { violations, maxViolations, warningVisible, isUrgentWarning, dismissWarning } = useExamLockdown(
+  // Pause violations until the exam starts (camera step, QR dialog) so setup doesn't = cheating.
+  // Blocked copy/paste/screenshot attempts are logged like camera events (and count as violations).
+  const handleBlockedAction = useCallback((type, details) => {
+    handleProctoringViolation(type, details, 'browser');
+  }, [handleProctoringViolation]);
+  const {
+    violations, maxViolations, warningVisible, warningReason, isUrgentWarning, dismissWarning,
+    recordViolation, requestFullscreen, contentHidden,
+  } = useExamLockdown(
     handleTestSubmission,
-    showQrDialog, // isPaused
+    examPaused,
+    selectedExam?.violationLimit,
+    handleBlockedAction,
   );
+  examViolationRecorderRef.current = (reason) => recordViolation({
+    bypassThrottle: true,
+    isProctoring: true,
+    reason,
+  });
+  const startExam = () => {
+    requestFullscreen();
+    setExamStarted(true);
+  };
+  // Keep WebCam mounted once the exam has started (if access is revoked later, it shows the error).
+  const showStudentCamera = cameraAccess === 'granted' || examStarted;
 
   // Progress
   const answeredCount = Object.values(selectedAnswers).filter(Boolean).length;
@@ -412,6 +738,10 @@ const TestPage = () => {
   const progressPct = totalQ > 0 ? Math.round((answeredCount / totalQ) * 100) : 0;
   
   const isBatteryLow = batterySupported && batteryLevel !== null && batteryLevel <= 15 && !isCharging;
+  const proctoringViolationCount = violations;
+  const faceStatusIsError = /denied|not found|failed|unavailable|requires/i.test(faceProctorStatus);
+  const faceStatusColor = faceStatusIsError ? '#ff6b6b'
+    : faceProctorStatus.startsWith('Fallback') ? '#ffb300' : '#00D4AA';
 
   return (
     <PageContainer title="Test" description="Exam in progress">
@@ -485,7 +815,7 @@ const TestPage = () => {
                   py: { xs: 3, md: 4 }
                 }}
               >
-                {isLoading ? (
+                {isLoading || questionsLocked ? (
                   <Box display="flex" justifyContent="center"><CircularProgress /></Box>
                 ) : questionsError ? (
                   <Box display="flex" justifyContent="center">
@@ -522,12 +852,11 @@ const TestPage = () => {
                       submitTest={handleTestSubmission}
                       examDurationInSeconds={examDurationInSeconds}
                       initialSeconds={savedRemainingSeconds}
-                      isTimerPaused={showQrDialog}
+                      isTimerPaused={examPaused}
                       onTimerTick={(secs) => { liveRemainingSecondsRef.current = secs; }}
                       currentQuestionIndex={currentQuestionIndex}
                       setCurrentQuestionIndex={setCurrentQuestionIndex}
                       questionStatus={questionStatus}
-                      score={score}
                     />
                     <Divider sx={{ width: '100%', my: 1.5, opacity: 0.5 }} />
                     <Button
@@ -589,19 +918,39 @@ const TestPage = () => {
                     justifyContent: 'center'
                   }}
                 >
-                  <WebCam cheatingLog={cheatingLog} updateCheatingLog={setCheatingLog} />
+                  {showStudentCamera ? (
+                    <WebCam
+                      onViolation={handleProctoringViolation}
+                      onStatusChange={setFaceProctorStatus}
+                    />
+                  ) : (
+                    <Typography variant="caption" color="rgba(255,255,255,0.7)" textAlign="center" px={2} pb={5}>
+                      Camera not enabled yet. Allow camera access to start face proctoring.
+                    </Typography>
+                  )}
                   <Box
                     sx={{
                       position: 'absolute', bottom: 12, left: 12,
                       bgcolor: 'rgba(0,0,0,0.7)', borderRadius: '20px',
-                      px: 1.5, py: 0.5, display: 'flex', alignItems: 'center', gap: 0.8,
+                      px: 1.5, py: 0.7, display: 'flex', alignItems: 'center', gap: 0.8,
                       backdropFilter: 'blur(4px)'
                     }}
                   >
-                    <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#00D4AA', animation: 'pulseGlow 1.5s ease-in-out infinite' }} />
-                    <Typography variant="caption" color="#fff" fontWeight={600} fontSize="0.75rem">
-                      Face Proctoring
-                    </Typography>
+                    <Box sx={{ width: 8, height: 8, flexShrink: 0, borderRadius: '50%', bgcolor: faceStatusColor }} />
+                    <Stack spacing={0}>
+                      <Typography variant="caption" color="#fff" fontWeight={600} fontSize="0.75rem">
+                        Face Proctoring
+                      </Typography>
+                      <Typography
+                        role="status"
+                        aria-live="polite"
+                        variant="caption"
+                        color="rgba(255,255,255,0.8)"
+                        fontSize="0.65rem"
+                      >
+                        {faceProctorStatus} · {proctoringViolationCount} violations
+                      </Typography>
+                    </Stack>
                   </Box>
                 </Box>
               </Grid>
@@ -631,7 +980,7 @@ const TestPage = () => {
                         <video
                           id="third-eye-preview"
                           autoPlay playsInline muted
-                          ref={(el) => { if (el && remoteStream) el.srcObject = remoteStream; }}
+                          ref={thirdEyeVideoRef}
                           style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
                         />
                         <Box
@@ -643,29 +992,22 @@ const TestPage = () => {
                           }}
                         >
                           <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#ff4444', animation: 'pulseGlow 1s ease-in-out infinite' }} />
-                          <Typography variant="caption" color="#fff" fontWeight={600} fontSize="0.75rem">ROOM REC</Typography>
+                          <Stack spacing={0}>
+                            <Typography variant="caption" color="#fff" fontWeight={600} fontSize="0.75rem">
+                              ROOM REC
+                            </Typography>
+                            <Typography variant="caption" color="rgba(255,255,255,0.8)" fontSize="0.65rem">
+                              {roomProctorStatus || 'Starting room detection...'}
+                            </Typography>
+                          </Stack>
                         </Box>
                       </>
                     ) : (
                       <Stack alignItems="center" spacing={1.5} py={2} width="100%">
-                        <QrCode2RoundedIcon sx={{ fontSize: 36, color: thirdEyeSkipped ? 'rgba(255,255,255,0.2)' : '#6C63FF', opacity: 0.8 }} />
+                        <QrCode2RoundedIcon sx={{ fontSize: 36, color: '#6C63FF', opacity: 0.8 }} />
                         <Typography variant="caption" color="text.secondary" fontWeight={600} textAlign="center" px={1} sx={{ lineHeight: 1.1 }}>
-                          {thirdEyeSkipped ? 'Third Eye Skipped' : 'Scan to activate'}
+                          {thirdEyeStatus}
                         </Typography>
-                        {thirdEyeSkipped && (
-                          <Button
-                            size="small" variant="contained"
-                            onClick={() => setThirdEyeSkipped(false)}
-                            sx={{
-                              fontSize: '0.65rem', borderRadius: '6px', mt: 0.5, py: 0.2, px: 1,
-                              background: 'rgba(108,99,255,0.15)', color: '#a89fff',
-                              border: '1px solid rgba(108,99,255,0.3)', boxShadow: 'none',
-                              '&:hover': { background: 'rgba(108,99,255,0.25)' }
-                            }}
-                          >
-                            Show QR
-                          </Button>
-                        )}
                       </Stack>
                     )}
                   </Box>
@@ -677,14 +1019,154 @@ const TestPage = () => {
       </Box>
 
       {/* ── Third Eye: hidden AI room proctoring ─────────────────────── */}
-      {remoteStream && (
-        <RoomProctor remoteStream={remoteStream} updateCheatingLog={setCheatingLog} />
+      {examRequiresThirdEye && remoteStream && (
+        <RoomProctor
+          remoteStream={remoteStream}
+          onViolation={handleProctoringViolation}
+          onStatus={setRoomProctorStatus}
+        />
+      )}
+
+      {/* ── Camera access dialog (before the exam starts) ────────────── */}
+      <Dialog
+        open={!examStarted}
+        disableEscapeKeyDown
+        // Opaque backdrop: the questions stay hidden while the timer hasn't started.
+        BackdropProps={{ sx: { backgroundColor: '#0a0a14' } }}
+        PaperProps={{
+          sx: {
+            borderRadius: '24px',
+            background: 'linear-gradient(135deg,#0f0f23 0%,#1a1040 100%)',
+            border: '1.5px solid rgba(108,99,255,0.35)',
+            boxShadow: '0 0 60px rgba(108,99,255,0.25)',
+            p: 1,
+            minWidth: 380,
+            maxWidth: 440,
+          },
+        }}
+      >
+        <DialogContent>
+          <Stack alignItems="center" spacing={2.5} py={1}>
+            <Stack direction="row" alignItems="center" spacing={1.5}>
+              <Box
+                sx={{
+                  width: 48, height: 48, borderRadius: '14px',
+                  background: 'linear-gradient(135deg,#6C63FF,#00D4AA)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}
+              >
+                <VideocamRoundedIcon sx={{ color: '#fff', fontSize: 26 }} />
+              </Box>
+              <Box>
+                <Typography variant="h6" fontWeight={800} color="#fff" lineHeight={1.2}>
+                  Camera access
+                </Typography>
+                <Typography variant="caption" color="rgba(255,255,255,0.5)">
+                  Face proctoring
+                </Typography>
+              </Box>
+            </Stack>
+
+            <Typography variant="body2" color="rgba(255,255,255,0.75)" textAlign="center">
+              This exam watches your webcam for face proctoring. Allow camera access to continue.
+              The timer starts when you click <strong>Start exam</strong>.
+            </Typography>
+
+            {(cameraAccess === 'checking' || cameraAccess === 'requesting') && (
+              <Stack alignItems="center" spacing={1.5} py={1}>
+                <CircularProgress size={36} sx={{ color: '#6C63FF' }} />
+                <Typography variant="caption" color="rgba(255,255,255,0.6)" textAlign="center">
+                  {cameraAccess === 'requesting'
+                    ? 'Choose "Allow" in the browser\'s camera permission prompt.'
+                    : 'Checking camera permission…'}
+                </Typography>
+              </Stack>
+            )}
+
+            {cameraAccess === 'prompt' && (
+              <Button
+                variant="contained"
+                size="large"
+                fullWidth
+                onClick={requestCameraAccess}
+                sx={{
+                  background: 'linear-gradient(135deg,#6C63FF,#00D4AA)',
+                  borderRadius: '12px', fontWeight: 700, textTransform: 'none', py: 1.25,
+                }}
+              >
+                Allow camera
+              </Button>
+            )}
+
+            {cameraAccess === 'error' && (
+              <>
+                <Alert severity="error" sx={{ width: '100%', borderRadius: '12px' }}>
+                  {cameraAccessError || 'The camera could not be opened.'}
+                  <br />
+                  To fix it: click the camera (or lock) icon in the address bar, set <strong>Camera</strong> to
+                  {' '}<strong>Allow</strong>, close other apps using the camera, then try again.
+                </Alert>
+                <Button
+                  variant="contained"
+                  size="large"
+                  fullWidth
+                  onClick={requestCameraAccess}
+                  sx={{
+                    background: 'linear-gradient(135deg,#6C63FF,#00D4AA)',
+                    borderRadius: '12px', fontWeight: 700, textTransform: 'none', py: 1.25,
+                  }}
+                >
+                  Try again
+                </Button>
+              </>
+            )}
+
+            {cameraAccess === 'granted' && (
+              <>
+                <Alert severity="success" sx={{ width: '100%', borderRadius: '12px' }}>
+                  Camera access allowed.
+                </Alert>
+                <Button
+                  variant="contained"
+                  size="large"
+                  fullWidth
+                  onClick={startExam}
+                  sx={{
+                    background: 'linear-gradient(135deg,#6C63FF,#00D4AA)',
+                    borderRadius: '12px', fontWeight: 700, textTransform: 'none', py: 1.25,
+                  }}
+                >
+                  Start exam
+                </Button>
+              </>
+            )}
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Hides the exam while the window is unfocused or the Windows key is held ── */}
+      {contentHidden && (
+        <Box
+          data-exam-shield
+          sx={{
+            position: 'fixed', inset: 0, zIndex: 2000, bgcolor: '#000',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3,
+          }}
+        >
+          <Typography color="#fff" fontWeight={700} textAlign="center">
+            Exam content is hidden while the exam window is not active.
+            <br />
+            Click here to return to your exam. Screenshots are not allowed.
+          </Typography>
+        </Box>
       )}
 
       {/* ── Third Eye: QR Setup Dialog ───────────────────────────────── */}
       <Dialog
-        open={showQrDialog}
+        open={showQrDialog && examStarted}
         disableEscapeKeyDown
+        // Opaque backdrop, like the Camera access dialog: questions stay hidden behind it.
+        BackdropProps={{ sx: { backgroundColor: '#0a0a14' } }}
         PaperProps={{
           sx: {
             borderRadius: '24px',
@@ -721,28 +1203,88 @@ const TestPage = () => {
             </Stack>
 
             <Alert
-              severity={isLocalhostUrl ? 'warning' : 'info'}
+              severity={isLocalhostUrl || needsHttpsForPhone ? 'warning' : 'info'}
               sx={{
-                bgcolor: isLocalhostUrl ? 'rgba(255,180,0,0.08)' : 'rgba(108,99,255,0.08)',
-                border: `1px solid ${isLocalhostUrl ? 'rgba(255,180,0,0.3)' : 'rgba(108,99,255,0.25)'}`,
-                color: isLocalhostUrl ? '#ffe082' : '#c8c4ff', borderRadius: '12px', width: '100%',
-                '& .MuiAlert-icon': { color: isLocalhostUrl ? '#FFB300' : '#6C63FF' },
+                bgcolor: isLocalhostUrl || needsHttpsForPhone ? 'rgba(255,180,0,0.08)' : 'rgba(108,99,255,0.08)',
+                border: `1px solid ${isLocalhostUrl || needsHttpsForPhone ? 'rgba(255,180,0,0.3)' : 'rgba(108,99,255,0.25)'}`,
+                color: isLocalhostUrl || needsHttpsForPhone ? '#ffe082' : '#c8c4ff',
+                borderRadius: '12px',
+                width: '100%',
+                '& .MuiAlert-icon': { color: isLocalhostUrl || needsHttpsForPhone ? '#FFB300' : '#6C63FF' },
               }}
             >
-              {isLocalhostUrl ? (
+              {needsHttpsForPhone ? (
+                <>
+                  <strong>Phone camera needs HTTPS.</strong><br />
+                  Use the configured HTTPS or secure tunnel URL. An HTTP LAN URL cannot access the phone camera.
+                </>
+              ) : isLocalhostUrl ? (
                 <>
                   <strong>Your phone cannot reach "localhost".</strong><br />
-                  Find your PC's local IP (e.g. <code>192.168.x.x</code>) and open
-                  the URL below manually on your phone, OR start the app with{' '}
-                  <code>HOST=0.0.0.0 npm start</code> and use your local IP in the URL.
+                  Open the full local network URL below on the phone.
+                </>
+              ) : tunnelOrigin ? (
+                'Scan this QR code with your phone camera or Google Lens and open the link in the browser.'
+              ) : serverIp?.phoneHttpsPort && mobileOrigin.port === String(serverIp.phoneHttpsPort) ? (
+                <>
+                  Scan this QR code with your phone camera or Google Lens (phone on the same Wi-Fi).<br />
+                  If the phone says <strong>&quot;Your connection is not private&quot;</strong>, tap{' '}
+                  <strong>Advanced → Proceed</strong>, then allow the camera.
                 </>
               ) : (
-                'Scan this QR code with your phone. Point your phone\'s rear camera at the room during the exam to enable 360° proctoring.'
+                'Scan this QR code while both devices are on the same reachable network. Phone camera access requires HTTPS with a certificate trusted by the phone; local HTTP links cannot open the camera.'
               )}
             </Alert>
+            {!tunnelOrigin && isLoopbackHost && serverIp?.candidates?.length > 1 && (
+              <FormControl fullWidth size="small">
+                <InputLabel id="third-eye-network-address-label">Network address for phone</InputLabel>
+                <Select
+                  labelId="third-eye-network-address-label"
+                  value={detectedIp}
+                  label="Network address for phone"
+                  onChange={(event) => setSelectedNetworkIp(event.target.value)}
+                >
+                  {serverIp.candidates.map((candidate) => (
+                    <MenuItem key={candidate.ip} value={candidate.ip}>
+                      {candidate.ip} ({candidate.interface})
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
+            {peerError && (
+              <Alert severity="error" sx={{ width: '100%', borderRadius: '12px' }}>
+                Third Eye signalling error: {peerError}
+              </Alert>
+            )}
+            {thirdEyeSessionError && (
+              <Alert
+                severity="error"
+                sx={{ width: '100%', borderRadius: '12px' }}
+                action={(
+                  <Button color="inherit" size="small" onClick={startThirdEyeSession}>
+                    Try again
+                  </Button>
+                )}
+              >
+                {thirdEyeSessionError}
+              </Alert>
+            )}
+            {mobileConnected && !thirdEyeVerified && (
+              <Alert severity={thirdEyeVerifyError ? 'error' : 'info'} sx={{ width: '100%', borderRadius: '12px' }}>
+                {thirdEyeVerifyError || 'Phone camera connected. Confirming with the server…'}
+              </Alert>
+            )}
+            {thirdEyeVerified && (
+              <Alert severity="warning" sx={{ width: '100%', borderRadius: '12px' }}>
+                {thirdEyeSetupDone
+                  ? 'Third Eye disconnected. The exam timer continues while you reconnect.'
+                  : `Third Eye disconnected. Reconnect the phone: ${formatSetupTime(thirdEyeSetupSecondsLeft)} of positioning time left, then the exam timer starts.`}
+              </Alert>
+            )}
 
-            {/* QR Code (or loading spinner while PeerJS assigns the peer ID) */}
-            {!desktopPeerId ? (
+            {/* QR Code (or loading spinner while PeerJS assigns the peer ID and the session token arrives) */}
+            {!mobileUrl ? (
               <Stack alignItems="center" spacing={1.5} py={3}>
                 <CircularProgress size={40} sx={{ color: '#6C63FF' }} />
                 <Typography variant="caption" color="rgba(255,255,255,0.5)">
@@ -776,6 +1318,27 @@ const TestPage = () => {
             >
               {mobileUrl}
             </Typography>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!mobileUrl}
+                onClick={copyMobileUrl}
+                sx={{ color: '#c8c4ff', borderColor: 'rgba(200,196,255,0.4)', textTransform: 'none' }}
+              >
+                Copy link
+              </Button>
+              {qrCopyStatus && (
+                <Typography variant="caption" color="rgba(255,255,255,0.65)" role="status">
+                  {qrCopyStatus}
+                </Typography>
+              )}
+            </Stack>
+            {!tunnelOrigin && serverIp?.candidates?.length > 1 && (
+              <Typography variant="caption" color="rgba(255,255,255,0.45)" textAlign="center">
+                Network address: {detectedIp} ({serverIp.candidates.find((candidate) => candidate.ip === detectedIp)?.interface})
+              </Typography>
+            )}
 
             <Divider sx={{ width: '100%', borderColor: 'rgba(255,255,255,0.08)' }} />
 
@@ -800,18 +1363,106 @@ const TestPage = () => {
               </Stack>
             </Stack>
 
-            <Button
-              variant="text"
-              size="small"
-              onClick={() => setThirdEyeSkipped(true)}
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Third Eye: phone positioning time (timer paused, detections off) ── */}
+      <Dialog
+        open={showThirdEyeSetupDialog}
+        disableEscapeKeyDown
+        // Opaque backdrop: the questions stay hidden while the timer is paused.
+        BackdropProps={{ sx: { backgroundColor: '#0a0a14' } }}
+        PaperProps={{
+          sx: {
+            borderRadius: '24px',
+            background: 'linear-gradient(135deg,#0f0f23 0%,#1a1040 100%)',
+            border: '1.5px solid rgba(108,99,255,0.35)',
+            boxShadow: '0 0 60px rgba(108,99,255,0.25)',
+            p: 1,
+            minWidth: 380,
+            maxWidth: 420,
+          },
+        }}
+      >
+        <DialogContent>
+          <Stack alignItems="center" spacing={2.5} py={1}>
+            <Stack direction="row" alignItems="center" spacing={1.5}>
+              <Box
+                sx={{
+                  width: 48, height: 48, borderRadius: '14px',
+                  background: 'linear-gradient(135deg,#6C63FF,#00D4AA)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}
+              >
+                <VideocamRoundedIcon sx={{ color: '#fff', fontSize: 26 }} />
+              </Box>
+              <Box>
+                <Typography variant="h6" fontWeight={800} color="#fff" lineHeight={1.2}>
+                  Position your phone
+                </Typography>
+                <Typography variant="caption" color="rgba(255,255,255,0.5)">
+                  Third Eye connected
+                </Typography>
+              </Box>
+            </Stack>
+
+            <Typography
+              variant="h3"
+              fontWeight={800}
+              color="#00D4AA"
+              role="timer"
+              aria-live="off"
+              sx={{ fontVariantNumeric: 'tabular-nums' }}
+            >
+              {formatSetupTime(thirdEyeSetupSecondsLeft)}
+            </Typography>
+
+            <Box
               sx={{
-                color: 'rgba(255,255,255,0.35)',
-                '&:hover': { color: 'rgba(255,255,255,0.6)' },
-                fontSize: '0.78rem',
-                textTransform: 'none',
+                width: '100%', aspectRatio: '4/3', borderRadius: '16px', overflow: 'hidden',
+                border: '2px solid rgba(0,212,170,0.5)', background: '#000',
               }}
             >
-              Skip — proceed without mobile camera
+              <video
+                ref={thirdEyeSetupPreviewRef}
+                autoPlay playsInline muted
+                style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+              />
+            </Box>
+            {roomProctorStatus && (
+              <Typography variant="caption" color="rgba(255,255,255,0.7)" textAlign="center">
+                {roomProctorStatus}
+              </Typography>
+            )}
+
+            <Alert
+              severity="info"
+              sx={{
+                bgcolor: 'rgba(108,99,255,0.08)',
+                border: '1px solid rgba(108,99,255,0.25)',
+                color: '#c8c4ff',
+                borderRadius: '12px',
+                width: '100%',
+                '& .MuiAlert-icon': { color: '#6C63FF' },
+              }}
+            >
+              Place the phone so the room camera shows you, your desk and your screen. Your exam timer is
+              paused and nothing is detected during this time. The exam starts automatically when the
+              countdown ends.
+            </Alert>
+
+            <Button
+              variant="contained"
+              size="large"
+              fullWidth
+              onClick={finishThirdEyeSetup}
+              sx={{
+                background: 'linear-gradient(135deg,#6C63FF,#00D4AA)',
+                borderRadius: '12px', fontWeight: 700, textTransform: 'none', py: 1.25,
+              }}
+            >
+              I&apos;m ready, start the exam
             </Button>
           </Stack>
         </DialogContent>
@@ -853,9 +1504,9 @@ const TestPage = () => {
                 '& .MuiAlert-icon': { color: '#FF5050' },
               }}
             >
-              {isUrgentWarning 
-                ? "ONE MORE VIOLATION AND YOUR EXAM WILL BE AUTOMATICALLY SUBMITTED!" 
-                : "You left the exam window or exited fullscreen mode. This will be reported."}
+              {isUrgentWarning
+                ? "ONE MORE VIOLATION AND YOUR EXAM WILL BE AUTOMATICALLY SUBMITTED!"
+                : WARNING_TEXT[warningReason] || WARNING_TEXT.focus}
             </Alert>
 
             <Stack direction="row" spacing={1.5} alignItems="center">
@@ -876,8 +1527,25 @@ const TestPage = () => {
             </Stack>
 
             <Typography variant="caption" color="rgba(255,255,255,0.5)" textAlign="center">
-              {maxViolations - violations} warning{maxViolations - violations !== 1 ? 's' : ''} remaining before automatic submission.
+              {maxViolations - violations} more violation{maxViolations - violations !== 1 ? 's' : ''} before automatic submission.
             </Typography>
+
+            <Button
+              variant="outlined"
+              size="large"
+              onClick={handleTestSubmission}
+              fullWidth
+              sx={{
+                borderColor: 'rgba(255,255,255,0.35)',
+                color: '#fff',
+                borderRadius: '12px',
+                fontWeight: 700,
+                py: 1.25,
+                textTransform: 'none',
+              }}
+            >
+              End exam and submit now
+            </Button>
 
             <Button
               variant="contained"
@@ -902,7 +1570,7 @@ const TestPage = () => {
         </DialogContent>
       </Dialog>
 
-      {/* ── Auto-Submit Overlay (3rd violation) ─────────────────────── */}
+      {/* ── Auto-Submit Overlay (configured violation limit) ────────── */}
       <Dialog
         open={violations >= maxViolations}
         disableEscapeKeyDown
@@ -924,7 +1592,7 @@ const TestPage = () => {
               Exam Auto-Submitted
             </Typography>
             <Typography variant="body2" color="rgba(255,255,255,0.6)" textAlign="center">
-              Maximum violations reached. Your exam has been submitted automatically.
+              The configured limit of {maxViolations} violations was reached. Your exam is being submitted automatically.
             </Typography>
             <CircularProgress size={28} sx={{ color: '#6C63FF', mt: 1 }} />
           </Stack>
@@ -960,7 +1628,7 @@ const TestPage = () => {
           )}
           {selectedExam?.allowNegativeMarking && (
             <Alert severity="warning" sx={{ mt: 2, borderRadius: '10px' }}>
-              <strong>Note:</strong> This exam has negative marking. 1 mark will be deducted for each incorrect answer.
+              <strong>Note:</strong> This exam has negative marking. {formatMarks(getNegativeMarks(selectedExam))} will be deducted for each incorrect answer.
             </Alert>
           )}
         </DialogContent>

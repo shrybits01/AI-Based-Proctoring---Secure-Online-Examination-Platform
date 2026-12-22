@@ -30,15 +30,15 @@
   <rect width="512" height="512" rx="110" ry="110" fill="transparent"/>
   <rect width="512" height="512" rx="110" ry="110" fill="url(#innerGlow)"/>
 
-  <!-- SAAN text -->
+  <!-- EXAM text (EXAMORA logo) -->
   <text x="256" y="260" font-family="'Arial Black','Helvetica Neue',sans-serif" font-weight="900"
-    font-size="134" letter-spacing="-2" text-anchor="middle" fill="url(#textGrad)" filter="url(#glow)">SAAN</text>
+    font-size="124" letter-spacing="-2" text-anchor="middle" fill="url(#textGrad)" filter="url(#glow)">EXAM</text>
 
-  <!-- AI badge pill -->
+  <!-- ORA badge pill -->
   <rect x="176" y="286" width="160" height="50" rx="25" fill="url(#aiGrad)"/>
     
   <text x="256" y="322" font-family="'Arial Black','Helvetica Neue',sans-serif" font-weight="900"
-    font-size="24" letter-spacing="8" text-anchor="middle" fill="#ffffff">AI</text>
+    font-size="24" letter-spacing="8" text-anchor="middle" fill="#ffffff">ORA</text>
 
   <!-- Accent underline -->
   <rect x="96" y="354" width="320" height="5" rx="2.5" fill="url(#accentGrad)" opacity="0.85"/>

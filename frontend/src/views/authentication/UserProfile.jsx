@@ -11,7 +11,7 @@ import {
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import PageContainer from 'src/components/container/PageContainer';
-import ProfileImg from 'src/assets/images/profile/user-1.jpg';
+import { getProfilePicSrc } from 'src/utils/profilePicture';
 import {
     IconUser,
     IconMail,
@@ -22,13 +22,6 @@ import {
 const UserProfile = () => {
     const { userInfo } = useSelector((state) => state.auth);
     const navigate = useNavigate();
-
-    const getAvatar = () => {
-        if (userInfo?.gender === 'female') return `https://avatar.iran.liara.run/public/girl?username=${userInfo?.name}`;
-        if (userInfo?.gender === 'male') return `https://avatar.iran.liara.run/public/boy?username=${userInfo?.name}`;
-        if (userInfo?.gender === 'other') return `https://avatar.iran.liara.run/public?username=${userInfo?.name}`;
-        return ProfileImg;
-    };
 
     return (
         <PageContainer title="My Profile" description="Your profile information">
@@ -92,7 +85,7 @@ const UserProfile = () => {
                         <Stack direction="column" alignItems="center" spacing={2} mb={4} sx={{ transformStyle: 'preserve-3d' }}>
                             <Box sx={{ position: 'relative', transformStyle: 'preserve-3d', animation: 'floatAvatarLight 5s ease-in-out infinite' }}>
                                 <Avatar
-                                    src={getAvatar()}
+                                    src={getProfilePicSrc(userInfo)}
                                     alt="Profile"
                                     sx={{
                                         width: 140,

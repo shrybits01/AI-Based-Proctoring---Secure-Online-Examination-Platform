@@ -37,6 +37,39 @@ const timeAgo = (dateStr) => {
   return `${Math.floor(diffHrs / 24)}d ago`;
 };
 
+// Styled components are defined once at module level. Defining them inside the
+// component created a new component type on every render, so the whole header
+// (and the open menus' anchor elements) remounted on each re-render.
+const AppBarStyled = styled(AppBar)(({ theme }) => ({
+  boxShadow: 'none',
+  background: 'rgba(255,255,255,0.88)',
+  backdropFilter: 'blur(16px)',
+  WebkitBackdropFilter: 'blur(16px)',
+  justifyContent: 'center',
+  /* Replace static border with animated gradient rule */
+  borderBottom: 'none',
+  position: 'relative',
+  '&::after': {
+    content: '""',
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: '2px',
+    background: 'linear-gradient(90deg, #6C63FF, #00D4AA, #A78BFA, #6C63FF)',
+    backgroundSize: '300% 100%',
+    animation: 'gradientShift 4s linear infinite',
+  },
+  [theme.breakpoints.up('lg')]: {
+    minHeight: '70px',
+  },
+}));
+
+const ToolbarStyled = styled(Toolbar)(({ theme }) => ({
+  width: '100%',
+  color: theme.palette.text.secondary,
+}));
+
 const Header = (props) => {
   const navigate = useNavigate();
   const { userInfo } = useSelector((state) => state.auth);
@@ -60,36 +93,6 @@ const Header = (props) => {
     }
   };
   const handleBellClose = () => setAnchorEl(null);
-
-  const AppBarStyled = styled(AppBar)(({ theme }) => ({
-    boxShadow: 'none',
-    background: 'rgba(255,255,255,0.88)',
-    backdropFilter: 'blur(16px)',
-    WebkitBackdropFilter: 'blur(16px)',
-    justifyContent: 'center',
-    /* Replace static border with animated gradient rule */
-    borderBottom: 'none',
-    position: 'relative',
-    '&::after': {
-      content: '""',
-      position: 'absolute',
-      bottom: 0,
-      left: 0,
-      right: 0,
-      height: '2px',
-      background: 'linear-gradient(90deg, #6C63FF, #00D4AA, #A78BFA, #6C63FF)',
-      backgroundSize: '300% 100%',
-      animation: 'gradientShift 4s linear infinite',
-    },
-    [theme.breakpoints.up('lg')]: {
-      minHeight: '70px',
-    },
-  }));
-
-  const ToolbarStyled = styled(Toolbar)(({ theme }) => ({
-    width: '100%',
-    color: theme.palette.text.secondary,
-  }));
 
   return (
     <AppBarStyled position="sticky" color="default">

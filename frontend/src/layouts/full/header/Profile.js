@@ -13,7 +13,7 @@ import {
 
 import { IconBook, IconChartBar, IconCirclePlus, IconSettings, IconUser } from '@tabler/icons-react';
 
-import ProfileImg from 'src/assets/images/profile/user-1.jpg';
+import { getProfilePicSrc } from 'src/utils/profilePicture';
 
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
@@ -34,21 +34,16 @@ const Profile = () => {
   const navigate = useNavigate();
   const { userInfo } = useSelector((state) => state.auth);
 
-  const getAvatar = () => {
-    if (userInfo?.gender === 'female') return `https://avatar.iran.liara.run/public/girl?username=${userInfo?.name}`;
-    if (userInfo?.gender === 'male') return `https://avatar.iran.liara.run/public/boy?username=${userInfo?.name}`;
-    if (userInfo?.gender === 'other') return `https://avatar.iran.liara.run/public?username=${userInfo?.name}`;
-    return ProfileImg;
-  };
-
   const [logoutApiCall] = useLogoutMutation();
 
+  // Always end the local session, even if the logout request fails (it used to do nothing then).
   const logoutHandler = async () => {
+    handleClose2();
     try {
       await logoutApiCall().unwrap();
-      dispatch(logout());
-      navigate('/auth/login');
-    } catch (err) { }
+    } catch (err) { /* ignore: the local session is cleared anyway */ }
+    dispatch(logout());
+    navigate('/auth/login');
   };
   return (
     <Box>
@@ -66,8 +61,8 @@ const Profile = () => {
         onClick={handleClick2}
       >
         <Avatar
-          src={getAvatar()}
-          alt={ProfileImg}
+          src={getProfilePicSrc(userInfo)}
+          alt={userInfo?.name || 'Profile'}
           sx={{
             width: 35,
             height: 35,
@@ -106,22 +101,21 @@ const Profile = () => {
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>Account Settings</ListItemText>
         </MenuItem>
-        {userInfo?.role === 'student' ? (
-          <>
-            <MenuItem component={Link} to="/exam" onClick={handleClose2}>
+        {/* An array, not a Fragment: MUI Menu doesn't support Fragment children (breaks keyboard focus). */}
+        {userInfo?.role === 'student' ? ([
+            <MenuItem key="exams" component={Link} to="/exam" onClick={handleClose2}>
               <ListItemIcon>
                 <IconBook width={20} color="#6C63FF" />
               </ListItemIcon>
               <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>My Exams</ListItemText>
-            </MenuItem>
-            <MenuItem component={Link} to="/my-results" onClick={handleClose2}>
+            </MenuItem>,
+            <MenuItem key="results" component={Link} to="/my-results" onClick={handleClose2}>
               <ListItemIcon>
                 <IconChartBar width={20} color="#EC4899" />
               </ListItemIcon>
               <ListItemText primaryTypographyProps={{ fontWeight: 600 }}>My Results</ListItemText>
-            </MenuItem>
-          </>
-        ) : (
+            </MenuItem>,
+        ]) : (
           <MenuItem component={Link} to="/create-exam" onClick={handleClose2}>
             <ListItemIcon>
               <IconCirclePlus width={20} color="#6C63FF" />

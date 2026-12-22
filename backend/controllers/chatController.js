@@ -6,7 +6,7 @@ export const handleChat = asyncHandler(async (req, res) => {
 
     if (!process.env.GEMINI_API_KEY) {
         res.status(503);
-        throw new Error("🚨 Gemini API key is missing. Please add GEMINI_API_KEY to your backend .env file to enable the SAAN AI Assistant.");
+        throw new Error("🚨 Gemini API key is missing. Please add GEMINI_API_KEY to your backend .env file to enable the EXAMORA Assistant.");
     }
 
     if (!messages || !Array.isArray(messages)) {
@@ -16,7 +16,7 @@ export const handleChat = asyncHandler(async (req, res) => {
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-    let systemInstruction = `You are SAAN Agent, the highly-advanced AI core of the SAAN AI Exam Platform. 
+    let systemInstruction = `You are EXAMORA Agent, the highly-advanced AI core of the EXAMORA Exam Platform. 
     Your mission: Ensure a seamless, professional, and supportive experience for all users.
 
     General Platform Expertise:
@@ -31,7 +31,7 @@ export const handleChat = asyncHandler(async (req, res) => {
     Personality & Style:
     - Professional, warm, and highly scannable (use **bolding**, lists, and emoji).
     - If you Don't know something, be honest: "I don't have that specific data yet, but I can help you with what I know."
-    - Refer to yourself as "SAAN Agent" or "Saan".`;
+    - Refer to yourself as "EXAMORA Agent" or "Examora".`;
 
     if (userRole === "teacher") {
         systemInstruction += `\n\nTEACHER MODE (You are talking to ${userName}):
@@ -77,11 +77,12 @@ export const handleChat = asyncHandler(async (req, res) => {
         console.error("Gemini API Error:", error.message || error);
         const errMsg = error.message || '';
         
-        // Check for 503 High Demand
-        if (errMsg.includes('503') || errMsg.includes('high demand') || errMsg.includes('overloaded')) {
+        // 503 high demand, or 404 when this API key has no access to the lite model
+        const modelUnavailable = errMsg.includes('404') || errMsg.toLowerCase().includes('not found');
+        if (modelUnavailable || errMsg.includes('503') || errMsg.includes('high demand') || errMsg.includes('overloaded')) {
             try {
                 // Autoretry with an alternate model
-                console.log("503 Received. Attempting fallback to gemini-2.5-flash...");
+                console.log("Primary chat model unavailable. Attempting fallback to gemini-2.5-flash...");
                 const fallbackModel = genAI.getGenerativeModel({ model: 'gemini-2.5-flash', systemInstruction });
                 const fallbackChat = fallbackModel.startChat({
                     history: formattedHistory,
@@ -111,6 +112,6 @@ export const handleChat = asyncHandler(async (req, res) => {
             throw new Error("🔑 Invalid Gemini API key. Please check your GEMINI_API_KEY in the backend .env file.");
         }
         res.status(500);
-        throw new Error("⚠️ Failed to communicate with SAAN AI Assistant. Check API key or internet connection.");
+        throw new Error("⚠️ Failed to communicate with EXAMORA Assistant. Check API key or internet connection.");
     }
 });
